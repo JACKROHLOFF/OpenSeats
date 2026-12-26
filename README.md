@@ -1,14 +1,41 @@
 # OpenSeats
 
-Watches full USC class sections and alerts you when a seat opens. It also reads a STARS degree report and helps plan the terms you have left.
+A website that watches full USC classes and tells you when a seat opens, so you don't have to keep refreshing the schedule.
 
-**Developer preview. Self-hosted, USC only.** Expect rough edges and changes.
+Status: Active. Self-hosted.
 
-The app still uses its earlier name, CoursePilot, on screen and in some file names.
+<!-- Screenshot: the seat alerts page with three or four watched sections, at least one showing "Open". Use a test account with a made-up username. Save it as docs/alerts.png and replace this comment with ![Watched sections and their seat counts](docs/alerts.png) -->
 
-## Run it
+## What it does
 
-Needs Python 3.11 or newer.
+- Search a class, pick the sections you want, and get a phone or email alert when a seat opens.
+- Get told when USC adds a new section to a class, even one with nothing posted yet.
+- Get told when a section stops needing D-clearance (department permission to enroll).
+- Upload a STARS degree report to see which requirements are left and plan the remaining terms.
+- Run it for a group: accounts, invitations, approvals and limits are built in.
+
+## How it works
+
+Python, Flask and SQLite. Pages are rendered on the server with one stylesheet and no front-end build.
+
+| Path | Contents |
+| --- | --- |
+| `usc_alarm/poller.py` | Background loop that checks seat counts and sends alerts |
+| `usc_alarm/usc_api.py` | Client for USC's public class schedule |
+| `usc_alarm/notify.py` | Email and [ntfy](https://ntfy.sh) push messages |
+| `usc_alarm/storage.py` | Database and settings |
+| `usc_alarm/planner/` | Degree requirements, prerequisites and term planning |
+| `usc_alarm/web.py` | Pages, accounts, and the API used by a browser extension |
+
+- **One request per class.** People watching the same class share a check, and requests to USC are spaced out.
+- **One process.** The website and the background loop run together, so there is no queue or separate worker to manage.
+- **The planner says what it can't verify** and leaves a placeholder instead of guessing.
+
+The interface and some internal names still say CoursePilot, the project's earlier name.
+
+## Run locally
+
+You need Python 3.11 or newer.
 
 ```sh
 python3 -m venv .venv
@@ -16,30 +43,31 @@ python3 -m venv .venv
 HOST=127.0.0.1 .venv/bin/python run.py
 ```
 
-Open http://127.0.0.1:8080 and register. **The first account becomes the Root Admin**, so do this before anyone else can reach the app.
+Open http://127.0.0.1:8080 and register. **The first account becomes the administrator**, so create it before anyone else can reach the site.
 
-To get alerts, add an [ntfy](https://ntfy.sh) topic in Settings, or set up email under Admin with your own Gmail app password. Anyone who knows an ntfy topic's name can read it, so pick one that is hard to guess.
+For phone alerts, add an ntfy topic on the Account page. Anyone who knows the topic's name can read it, so pick one that is hard to guess. For email, add a Gmail app password on the Admin page.
 
-## Test it
+| Variable | Default | Use |
+| --- | --- | --- |
+| `HOST` | `0.0.0.0` | Address to listen on |
+| `PORT` | `8080` | Port |
+| `FORCE_HTTPS` | off | Set to `1` behind an HTTPS proxy on the same machine |
+| `FLASK_SECRET_KEY` | created in `data/` | Session signing key |
+
+On a public server, set `FORCE_HTTPS=1`; without it, every visitor shares one login limit. `deploy/` holds an optional helper that runs as root so the site can install system updates. Leave it out if you don't need it.
+
+## Contributing
 
 ```sh
 .venv/bin/python -m unittest discover -s tests
 ```
 
-`tests/live_alarm_check.py` contacts USC and ntfy. It only runs if you start it yourself.
+The tests make no network requests. `tests/live_alarm_check.py` does, and only runs if you start it yourself.
 
-## Before you put it on a server
+- A new alert channel goes in `notify.py`. Another school would need its own version of `usc_api.py`.
+- Keep the request spacing in place; it protects USC's site.
+- Never commit `data/` or a real STARS report. It holds a name, ID number and grades.
 
-- Serve it over HTTPS behind one reverse proxy on the same machine, and set `FORCE_HTTPS=1`. Without that setting, every visitor shares one login limit.
-- Use a strong Root Admin password. That account can open other accounts, manage files and install app updates.
-- `deploy/` holds an optional helper that runs as root so the app can ask for system updates and restarts. Leave it out if you don't need it.
+---
 
-## Data
-
-The app creates `data/` for its database, secret key and mail password. It is ignored by Git. Never commit it, and never commit a STARS report: it holds a name, ID number and grades.
-
-Seat counts come from USC's public class schedule, at a limited rate. Professor ratings are fetched from Rate My Professors, which has no official public API, so that part may stop working. Check that your use fits each site's terms.
-
-This preview includes a rebuilt degree report page and rebuilt service files, so they may differ from the hosted version.
-
-OpenSeats is independent of USC. It does not register you for classes. Check your plan with an advisor.
+Independent of USC. It does not register you for classes, and an advisor should confirm any plan. Professor ratings come from Rate My Professors, which has no official public API. No license has been chosen yet.
