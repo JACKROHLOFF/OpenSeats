@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} — CoursePilot{% endblock %}
+{% block content %}
+<div class="auth-wrap" style="text-align: center;">
+  <div class="card">
+    <h2 style="font-size: 2.4rem; margin: 0 0 0.25rem; letter-spacing: -0.03em;">{{ code }}</h2>
+    <p class="muted">{{ message }}</p>
+    {% if current_user and not (hide_schedule or hide_sub_seat_alerts) %}
+    <a class="btn" href="{{ url_for('dashboard') }}">Back to my watches</a>
+    {% elif current_user and not hide_plan %}
+    <a class="btn" href="{{ url_for('plan_home') }}">Back to My plan</a>
+    {% elif current_user %}
+    <a class="btn" href="{{ url_for('settings') }}">Go to Account</a>
+    {% else %}
+    <a class="btn" href="{{ url_for('login') }}">Sign in</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

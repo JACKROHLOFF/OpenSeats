@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+{% block title %}Account — CoursePilot{% endblock %}
+{% block content %}
+<div class="bento">
+  <div class="tile cardinal s12" style="padding-top: 0.95rem; padding-bottom: 0.95rem;">
+    <p class="tile-kicker" style="margin-bottom: 0.1rem;">Account</p>
+    <h1 class="hero-title" style="font-size: 1.3rem;">CoursePilot settings</h1>
+    <p class="hero-sub muted" style="margin-top: 0.35rem; max-width: 52ch;">
+      Seat alerts and your website account live here. Brightspace companion toggles stay in the extension toolbar popup.
+    </p>
+  </div>
+
+  <div class="tile s12">
+    <div class="channel-head">
+      <div class="channel-icon cardinal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <path d="M8 9h8M8 13h5"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Browser extension</h2>
+        <p class="channel-sub">
+          You are signed in as <strong>{{ user.username }}</strong>, so the Chrome extension can add and remove seat alerts on USC Web Registration using this same account.
+        </p>
+      </div>
+      <span class="channel-status">
+        <span class="badge open">Connected</span>
+      </span>
+    </div>
+    <div class="overlap-stats" style="margin-top: 0.85rem;">
+      <div>
+        <strong>{{ watched_sections }}</strong>
+        <span>section{{ '' if watched_sections == 1 else 's' }} watching</span>
+      </div>
+      <div>
+        <strong>{{ open_watch_count }}</strong>
+        <span>currently open</span>
+      </div>
+      <div>
+        <strong>{% if poller_running and not poller_paused %}On{% elif poller_paused %}Paused{% else %}Off{% endif %}</strong>
+        <span>seat alert monitor</span>
+      </div>
+    </div>
+    <div class="btn-row" style="margin-top: 1rem;">
+      <a class="btn" href="{{ url_for('dashboard') }}">Manage seat alerts</a>
+      <a class="btn ghost" href="{{ url_for('lookup') }}">Find classes</a>
+    </div>
+    <p class="form-hint" style="margin-top: 0.85rem;">
+      Brightspace display, course tools, search, and privacy controls are only available in the CoursePilot extension popup (toolbar icon). This page is the suite home for seat alerts and account delivery.
+    </p>
+  </div>
+
+  <div class="tile s12 capacity-bar">
+    <div class="channel-head" style="margin-bottom: 0; flex: 1; min-width: 0;">
+      <div class="channel-icon gold">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 12h4l3-9 4 18 3-9h4"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Watch capacity</h2>
+        <p class="channel-sub">
+          {% if user.effective_section_limit is none %}
+          Watching <strong>{{ watched_sections }}</strong> sections
+          &mdash; <strong>no limit</strong>.
+          {% else %}
+          Watching <strong>{{ watched_sections }}</strong> of
+          <strong>{{ user.effective_section_limit }}</strong> sections.
+          {% endif %}
+          {% if not user.can_set_own_limit %}
+          Ask an admin if you need more.
+          {% endif %}
+        </p>
+      </div>
+      <span class="channel-status">
+        {% if user.tier == 'root' %}
+        <span class="badge root">Root Admin</span>
+        {% elif user.tier == 'admin' %}
+        <span class="badge admin">Admin</span>
+        {% elif user.tier == 'expanded' %}
+        <span class="badge expanded">Expanded</span>
+        {% else %}
+        <span class="badge basic">Basic</span>
+        {% endif %}
+      </span>
+    </div>
+    {% if user.can_set_own_limit %}
+    <form method="post" class="capacity-bar-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="form" value="capacity">
+      {% if user.has_unlimited_sections %}
+      <span class="badge open">Unlimited</span>
+      <label for="section_limit" class="sr-only">Set a section limit</label>
+      <input id="section_limit" name="section_limit" type="number" min="1"
+             max="{{ max_section_limit }}" value="25"
+             aria-label="Section limit">
+      <button type="submit" class="btn ghost small">Set limit</button>
+      {% else %}
+      <label for="section_limit" class="sr-only">My section limit</label>
+      <input id="section_limit" name="section_limit" type="number" min="1"
+             max="{{ max_section_limit }}" value="{{ user.course_limit }}"
+             aria-label="Section limit">
+      <button type="submit" class="btn ghost small">Save</button>
+      <button type="submit" name="no_limit" value="1" class="btn ghost small">No limit</button>
+      {% endif %}
+    </form>
+    {% endif %}
+  </div>
+
+  <div class="tile s6">
+    <div class="channel-head">
+      <div class="channel-icon cardinal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <path d="m22 7-10 6L2 7"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Email alerts</h2>
+        <p class="channel-sub">
+          No app required &mdash; alerts land straight in your inbox.
+          The admin sets up the sender once; you just choose where alerts go.
+        </p>
+      </div>
+      <span class="channel-status">
+        {% if user.alert_email and user.email_verified %}
+        <span class="badge open">Verified</span>
+        {% elif user.alert_email and smtp_ok %}
+        <span class="badge checking">Unverified</span>
+        {% endif %}
+      </span>
+    </div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="form" value="email">
+      <div class="form-row">
+        <label for="alert_email">Email address</label>
+        <input id="alert_email" name="alert_email" type="email" required
+               value="{{ user.alert_email }}" placeholder="you@usc.edu">
+        <div class="form-hint">
+          Changing the address requires verifying the new one before alerts resume.
+        </div>
+      </div>
+      <button type="submit" class="btn">Save email</button>
+    </form>
+    {% if not smtp_ok %}
+    <div class="notice info">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="12" y1="16" x2="12" y2="12"/>
+        <line x1="12" y1="8" x2="12.01" y2="8"/>
+      </svg>
+      <div>
+        <strong>Email delivery isn't switched on yet.</strong><br>
+        Ask the admin to configure outgoing mail &mdash; until then, use ntfy
+        so alerts can still reach you.
+      </div>
+    </div>
+    {% elif user.alert_email and not user.email_verified %}
+    <div class="notice warn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>
+        <line x1="12" y1="9" x2="12" y2="13"/>
+        <line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+      <div>
+        <strong>{{ user.alert_email }}</strong> isn't verified yet, so email
+        alerts are on hold.<br>
+        <a class="btn small" href="{{ url_for('verify_email') }}"
+           style="margin-top: 0.45rem;">Verify email address</a>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="tile s6">
+    <div class="channel-head">
+      <div class="channel-icon gold">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+        </svg>
+      </div>
+      <div>
+        <h2>ntfy push alerts</h2>
+        <p class="channel-sub">
+          Loud, instant notifications on your phone via the free
+          <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank"
+             rel="noopener">ntfy</a> app. Subscribe to your topic in the app and
+          alerts arrive within seconds.
+        </p>
+      </div>
+      <span class="channel-status">
+        {% if user.ntfy_topic %}<span class="badge open">Active</span>{% endif %}
+      </span>
+    </div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="form" value="ntfy">
+      <div class="form-row">
+        <label for="ntfy_topic">Topic name <span class="muted">(optional)</span></label>
+        <input id="ntfy_topic" name="ntfy_topic" value="{{ user.ntfy_topic }}"
+               placeholder="e.g. usc-{{ user.username }}-x7k2m" maxlength="64"
+               autocomplete="off" spellcheck="false">
+        <div class="form-hint">
+          Anyone who knows the topic can see your alerts &mdash; pick something
+          unguessable and treat it like a password. Leave blank to turn ntfy off.
+          Use Suggest for a random secure topic, then subscribe to that same name
+          in the ntfy app.
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn ghost" id="suggest-ntfy-topic">
+          Suggest secure topic
+        </button>
+        <button type="submit" class="btn">Save ntfy topic</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="tile s6">
+    <div class="channel-head">
+      <div class="channel-icon neutral">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <polyline points="12 6 12 12 16 14"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Reminders &amp; testing</h2>
+        <p class="channel-sub">
+          You always get one immediate alert when a seat first opens; reminders
+          repeat while it stays open.
+        </p>
+      </div>
+    </div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="form" value="reminders">
+      <div class="form-row">
+        <label for="reminder_interval_seconds">Remind me while a seat stays open</label>
+        <select id="reminder_interval_seconds" name="reminder_interval_seconds">
+          {% for value, text in [(300, 'Every 5 minutes'), (900, 'Every 15 minutes'),
+                                 (1800, 'Every 30 minutes'), (3600, 'Every hour')] %}
+          <option value="{{ value }}" {% if user.reminder_interval_seconds == value %}selected{% endif %}>
+            {{ text }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn">Save reminder preference</button>
+    </form>
+    <hr class="card-divider">
+    <form method="post" action="{{ url_for('test_notification') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn gold">Send test notification</button>
+      <span class="muted" style="margin-left: 0.5rem;">
+        Goes to every channel configured above.
+      </span>
+    </form>
+  </div>
+
+  <div class="tile s6">
+    <div class="channel-head">
+      <div class="channel-icon neutral">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2"/>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Change password</h2>
+        <p class="channel-sub">
+          {% if acting_as_user %}
+          You are in {{ acting_as_user.username }}'s workspace, so the current
+          password is not required.
+          {% else %}
+          Use at least 8 characters.
+          {% endif %}
+        </p>
+      </div>
+    </div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="form" value="password">
+      {% if not acting_as_user %}
+      <div class="form-row">
+        <label for="current_password">Current password</label>
+        <input type="password" id="current_password" name="current_password"
+               autocomplete="current-password" required>
+      </div>
+      {% endif %}
+      <div class="form-row">
+        <label for="new_password">New password</label>
+        <input type="password" id="new_password" name="new_password"
+               autocomplete="new-password" minlength="8" required>
+      </div>
+      <div class="form-row">
+        <label for="confirm_password">Confirm new password</label>
+        <input type="password" id="confirm_password" name="confirm_password"
+               autocomplete="new-password" minlength="8" required>
+      </div>
+      <button type="submit" class="btn">Update password</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var btn = document.getElementById("suggest-ntfy-topic");
+  var input = document.getElementById("ntfy_topic");
+  if (!btn || !input) return;
+
+  function randomTopic() {
+    var bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    var alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) {
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    var user = {{ user.username | tojson }};
+    var safeUser = String(user).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "user";
+    return ("usc-" + safeUser + "-" + out).slice(0, 64);
+  }
+
+  btn.addEventListener("click", function () {
+    input.value = randomTopic();
+    input.focus();
+    input.select();
+  });
+})();
+</script>
+{% endblock %}

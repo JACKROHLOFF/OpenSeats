@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}Find USC classes — CoursePilot{% endblock %}
+{% block content %}
+{% macro new_section_button(label='Alert me to new sections') %}
+  {% set cw_id = course_watch_map.get((term_code, course_code)) %}
+  {% if cw_id %}
+  <form method="post" action="{{ url_for('remove_course_watch', course_watch_id=cw_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ url_for('lookup', term_code=term_code, course_code=course_code, from_plan=from_plan_id or none, scenario=from_plan_scenario or none) }}">
+    <button type="submit" class="btn ghost" title="You'll be alerted when USC adds a section. Click to stop.">Watching for new sections &check;</button>
+  </form>
+  {% else %}
+  <form method="post" action="{{ url_for('add_course_watch') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="term_code" value="{{ term_code }}">
+    <input type="hidden" name="course_code" value="{{ course_code }}">
+    {% if from_plan_id %}<input type="hidden" name="from_plan" value="{{ from_plan_id }}">{% endif %}
+    {% if from_plan_scenario %}<input type="hidden" name="scenario" value="{{ from_plan_scenario }}">{% endif %}
+    <button type="submit" class="btn ghost">{{ label }}</button>
+  </form>
+  {% endif %}
+{% endmacro %}
+
+<div class="bento">
+  <div class="tile cardinal s4">
+    <p class="tile-kicker">Schedule · Find classes</p>
+    <h1 class="hero-title" style="font-size: 1.35rem;">Find your section</h1>
+    <p class="hero-sub muted">
+      Search by course, then narrow with a section number or professor name
+      &mdash; any part of the name, in any order. Instructor ratings from
+      Rate My Professors appear automatically next to each section.
+    </p>
+    {% if from_plan_url %}
+    <div style="margin-top: .9rem;"><a class="btn cardinal-ghost small" href="{{ from_plan_url }}">Back to term plan</a></div>
+    {% endif %}
+  </div>
+  <div class="tile s8">
+    <h2>Search the schedule of classes</h2>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if from_plan_id %}<input type="hidden" name="from_plan" value="{{ from_plan_id }}">{% endif %}
+      {% if from_plan_scenario %}<input type="hidden" name="scenario" value="{{ from_plan_scenario }}">{% endif %}
+      <div class="form-grid">
+        <div class="form-row" style="margin: 0;">
+          <label for="term_code">Term</label>
+          <select id="term_code" name="term_code" required>
+            <option value="">Select term</option>
+            {% for term in terms %}
+            <option value="{{ term.term_code }}" {% if term_code == term.term_code %}selected{% endif %}>
+              {{ term.label }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <label for="course_code">Course</label>
+          <input id="course_code" name="course_code" placeholder="e.g. ECON 203"
+                 value="{{ course_code }}" required>
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <label for="section_query">Section <span class="muted">(optional)</span></label>
+          <input id="section_query" name="section_query" placeholder="e.g. 26028"
+                 value="{{ section_query }}">
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <label for="instructor_query">Professor <span class="muted">(optional)</span></label>
+          <input id="instructor_query" name="instructor_query"
+                 placeholder="e.g. Example or Lee Example"
+                 value="{{ instructor_query }}">
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <button type="submit" class="btn">Search</button>
+        </div>
+      </div>
+      <p class="form-hint" style="margin: 0.75rem 0 0;">
+        Professor search matches any combination of name parts
+        (first, last, or both, in either order).
+      </p>
+    </form>
+  </div>
+
+  {% if sections or (course_code and total_before_filter) %}
+  <div class="tile s12">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
+      <div>
+        <h2 style="margin-bottom: 0.15rem;">{{ course_name or course_code }}</h2>
+        <p class="muted" style="margin: 0;">
+          Term {{ term_code }} &middot;
+          {% if section_query or instructor_query %}
+            {{ sections | length }} of {{ total_before_filter }} section{{ 's' if total_before_filter != 1 }}
+            {% if section_query %}&middot; section “{{ section_query }}”{% endif %}
+            {% if instructor_query %}&middot; professor “{{ instructor_query }}”{% endif %}
+          {% else %}
+            {{ sections | length }} section{{ 's' if sections | length != 1 }}
+          {% endif %}
+        </p>
+      </div>
+      {% if sections %}
+      <div class="btn-row">
+        {{ new_section_button() }}
+        <form method="post" action="{{ url_for('add_watch_all') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="term_code" value="{{ term_code }}">
+          <input type="hidden" name="course_code" value="{{ course_code }}">
+          <input type="hidden" name="section_query" value="{{ section_query }}">
+          <input type="hidden" name="instructor_query" value="{{ instructor_query }}">
+          {% if from_plan_id %}<input type="hidden" name="from_plan" value="{{ from_plan_id }}">{% endif %}
+          {% if from_plan_scenario %}<input type="hidden" name="scenario" value="{{ from_plan_scenario }}">{% endif %}
+          <button type="submit" class="btn gold">
+            {% if section_query or instructor_query %}
+              Watch matching sections
+            {% else %}
+              Watch all sections
+            {% endif %}
+          </button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+    {% if ranking_active and sections %}
+    <div class="notice info" style="margin: .75rem 0;">
+      <div><strong>Ordered for you.</strong> Sections that fit your meeting-time preferences appear first; full, D-clearance, and cancelled sections move lower. Every USC section remains visible.</div>
+    </div>
+    {% endif %}
+    {% if sections %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Section</th>
+            <th class="hide-sm">Type</th>
+            <th class="hide-sm">Schedule</th>
+            <th>Instructor</th>
+            <th>Seats</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for section in sections %}
+          {% set insight = section_insights.get(section.section_id) %}
+          <tr>
+            <td>
+              <span class="mono">{{ section.section_id }}</span>
+              {% if section.link_code %}<span class="muted">({{ section.link_code }})</span>{% endif %}
+              {% if section.has_d_clearance %}<div class="muted">D-clearance</div>{% endif %}
+            </td>
+            <td class="hide-sm">{{ section.section_type or '—' }}</td>
+            <td class="hide-sm">{{ section.schedule_text }}</td>
+            <td>
+              {% set research_rows = instructor_research.get(section.section_id, []) %}
+              {% if research_rows %}
+                {% for instructor in research_rows %}
+                <div class="instructor-line">
+                  <span>{{ instructor.name }}</span>
+                  <span class="instructor-links">
+                    <a href="{{ instructor.url }}" target="_blank" rel="noopener noreferrer"
+                       {% if instructor.needs_lookup %}data-rmp-instructor="{{ instructor.name }}"{% endif %}>
+                      {{- 'RMP ' ~ instructor.rating_label ~ ' ↗' if instructor.rating_label else 'RMP ↗' -}}
+                    </a>
+                  </span>
+                </div>
+                {% endfor %}
+              {% elif section.instructors %}
+                {% for instructor in section.instructors %}
+                <div class="instructor-line"><span>{{ instructor }}</span></div>
+                {% endfor %}
+              {% else %}
+                <span class="muted">TBA</span>
+              {% endif %}
+              {% if insight and insight.reasons %}
+              <div class="section-preference-reasons">
+                {% for reason in insight.reasons[:3] %}
+                <span class="section-reason {{ 'good' if 'prefer' in reason | lower or 'fit' in reason | lower else 'caution' if 'avoid' in reason | lower or 'early' in reason | lower or 'evening' in reason | lower or 'friday' in reason | lower else '' }}">{{ reason }}</span>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </td>
+            <td class="mono">{{ section.registered_seats }}/{{ section.total_seats }}</td>
+            <td>
+              {% if section.is_cancelled %}
+                <span class="badge cancelled">Cancelled</span>
+              {% elif section.is_open %}
+                <span class="badge open">Open ({{ section.seats_available }})</span>
+              {% else %}
+                <span class="badge full">Full</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              {% set key = (term_code, section.course_code, section.section_id) %}
+              {% if key in existing %}
+                <form method="post" action="{{ url_for('remove_watch', watch_id=existing[key]) }}"
+                      onsubmit="return confirm('Stop watching {{ section.course_code }} section {{ section.section_id }}?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ url_for('lookup', term_code=term_code, course_code=course_code, section_query=section_query or none, instructor_query=instructor_query or none, from_plan=from_plan_id or none, scenario=from_plan_scenario or none) }}">
+                  <button type="submit" class="btn danger-ghost small">Remove</button>
+                </form>
+              {% else %}
+                <form method="post" action="{{ url_for('add_watch') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="term_code" value="{{ term_code }}">
+                  <input type="hidden" name="course_code" value="{{ section.course_code }}">
+                  <input type="hidden" name="section_id" value="{{ section.section_id }}">
+                  <input type="hidden" name="section_query" value="{{ section_query }}">
+                  <input type="hidden" name="instructor_query" value="{{ instructor_query }}">
+                  {% if from_plan_id %}<input type="hidden" name="from_plan" value="{{ from_plan_id }}">{% endif %}
+                  {% if from_plan_scenario %}<input type="hidden" name="scenario" value="{{ from_plan_scenario }}">{% endif %}
+                  <button type="submit" class="btn small">Watch</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+  {% elif course_missing and course_code and term_code %}
+  <div class="tile s12">
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+      <div>
+        <h2 style="margin-bottom: 0.15rem;">{{ course_code }}</h2>
+        <p class="muted" style="margin: 0;">
+          Term {{ term_code }} &middot; no sections posted yet.
+          {% if course_watch_map.get((term_code, course_code)) %}
+          You'll be alerted the moment USC adds one.
+          {% else %}
+          If the course code is right, we can alert you the moment USC adds one.
+          {% endif %}
+        </p>
+      </div>
+      <div class="btn-row">{{ new_section_button() }}</div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

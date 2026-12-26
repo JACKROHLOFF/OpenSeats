@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Create account — CoursePilot{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-hero">
+    <span class="mark">USC</span>
+    <div class="name">Create your account</div>
+    <div class="sub">
+      {% if first_user %}
+      You're the first user — this account will be the permanent Root Admin.
+      {% elif invite %}
+      You were invited by {{ invite.invited_by }} — your account is approved
+      automatically.
+      {% elif approval_required %}
+      New accounts need admin approval before they can watch sections.
+      {% else %}
+      Watch sections and get alerts on your own phone.
+      {% endif %}
+    </div>
+  </div>
+  <div class="card">
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if invite %}
+      <input type="hidden" name="invite" value="{{ invite_token }}">
+      {% endif %}
+      <div class="form-row">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username"
+               pattern="[a-zA-Z0-9._\-]{3,32}" required autofocus
+               value="{{ request.form.get('username', '') }}">
+        <div class="form-hint">3&ndash;32 characters; letters, numbers, dots, dashes.</div>
+      </div>
+      <div class="form-row">
+        <label for="email">Email address</label>
+        {% if invite %}
+        <input id="email" type="email" value="{{ invite.email }}" readonly>
+        <div class="form-hint">Your invite is tied to this address.</div>
+        {% else %}
+        <input id="email" name="email" type="email" autocomplete="email" required
+               placeholder="you@usc.edu" value="{{ request.form.get('email', '') }}">
+        <div class="form-hint">Seat-open alerts are emailed here. We'll send a code to confirm it.</div>
+        {% endif %}
+      </div>
+      <div class="form-row">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password"
+               autocomplete="new-password" minlength="8" required>
+        <div class="form-hint">At least 8 characters.</div>
+      </div>
+      <div class="form-row">
+        <label for="confirm_password">Confirm password</label>
+        <input type="password" id="confirm_password" name="confirm_password"
+               autocomplete="new-password" minlength="8" required>
+      </div>
+      <button type="submit" class="btn" style="width: 100%;">Create account</button>
+    </form>
+  </div>
+  <p class="auth-alt">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>
+</div>
+{% endblock %}

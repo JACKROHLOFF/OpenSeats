@@ -1,0 +1,515 @@
+{% extends "base.html" %}
+{% block title %}Seat alerts — CoursePilot{% endblock %}
+{% block content %}
+
+<div class="bento">
+  <div class="tile cardinal s6">
+    <p class="tile-kicker">Schedule · Seat alerts</p>
+    <h1 class="hero-title">Stay ready when<br>a seat opens.</h1>
+    <p class="hero-sub muted">
+      Every section below is checked around the clock &mdash; for open seats
+      and the D-clearance changes you choose.
+    </p>
+  </div>
+  <div class="tile gold stat s2">
+    <div class="value">{{ watches | length }}</div>
+    <div class="label">Watched sections</div>
+  </div>
+  <div class="tile stat s2">
+    <div class="value">{{ open_count }}</div>
+    <div class="label">Open right now</div>
+  </div>
+  <div class="tile stat s2">
+    <div class="value mono">{{ poll_interval }}s</div>
+    <div class="label">Check interval</div>
+  </div>
+
+  {% if needs_alert_setup %}
+  <div class="tile goldsoft s12" style="padding-top: 0.9rem; padding-bottom: 0.9rem;">
+    <div style="display: flex; gap: 0.6rem; align-items: flex-start;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+           style="flex-shrink: 0; width: 16px; height: 16px; margin-top: 0.2rem;">
+        <path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>
+        <line x1="12" y1="9" x2="12" y2="13"/>
+        <line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+      <div style="font-size: 0.88rem;">
+        <strong>Alerts won't reach you yet.</strong>
+        {% if needs_email_verification %}
+        <a href="{{ url_for('verify_email') }}">Verify your email address</a> or add
+        an ntfy topic in <a href="{{ url_for('settings') }}">Account</a>.
+        {% else %}
+        Add your email or an ntfy topic in
+        <a href="{{ url_for('settings') }}">Account</a>.
+        {% endif %}
+        {% if not smtp_ok %}
+        Email needs the admin to configure outgoing mail first.
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% elif needs_email_verification %}
+  <div class="tile goldsoft s12" style="padding-top: 0.9rem; padding-bottom: 0.9rem;">
+    <div style="display: flex; gap: 0.6rem; align-items: flex-start;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+           style="flex-shrink: 0; width: 16px; height: 16px; margin-top: 0.2rem;">
+        <rect x="2" y="4" width="20" height="16" rx="2"/>
+        <path d="m22 7-10 6L2 7"/>
+      </svg>
+      <div style="font-size: 0.88rem;">
+        <strong>Your email address isn't verified yet.</strong>
+        <a href="{{ url_for('verify_email') }}">Enter your code</a> to turn on
+        email alerts.
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if watches %}
+  <div class="tile s12">
+    <div class="watch-toolbar">
+      <h2 style="margin: 0;">Watched sections</h2>
+      <div class="watch-toolbar-actions">
+        <form method="post" action="{{ url_for('remove_all_watches') }}"
+              onsubmit="return confirm('Stop watching all {{ watches | length }} section{{ 's' if watches | length != 1 else '' }}?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn danger-ghost small">Remove all</button>
+        </form>
+        <a class="btn small" href="{{ url_for('lookup') }}">Find classes</a>
+      </div>
+    </div>
+
+    <div class="watch-stack" id="watch-list">
+      {% for group in watch_groups %}
+      {% set open_in_group = group.watches | selectattr('is_open') | rejectattr('is_cancelled') | list | length %}
+      <div class="tile panel"
+           data-panel="watch-{{ group.term_code }}-{{ group.course_code | replace(' ', '-') }}">
+        <div class="panel-head">
+          <button type="button" class="panel-toggle" aria-expanded="false">
+            <span class="panel-toggle-main">
+              <span class="panel-toggle-copy">
+                <h2>{{ group.course_code }}</h2>
+                <p class="panel-sub">
+                  {% if group.course_name and group.course_name != group.course_code %}
+                  {{ group.course_name }} &middot;
+                  {% endif %}
+                  {{ group.watches | length }} section{{ 's' if group.watches | length != 1 else '' }}
+                  &middot; Term {{ group.term_code }}
+                </p>
+              </span>
+            </span>
+            <span class="panel-toggle-meta">
+              {% if group.has_course_custom %}
+              <span class="badge checking">Custom alert</span>
+              {% endif %}
+              {% if open_in_group %}
+              <span class="badge open">{{ open_in_group }} open</span>
+              {% endif %}
+            </span>
+          </button>
+          <div class="panel-head-actions">
+            <details class="alert-copy">
+              <summary class="btn ghost small"
+                       title="Customize alerts for every section of {{ group.course_code }}">
+                Customize
+              </summary>
+              <div class="alert-copy-menu"
+                   data-subject="{{ group.course_custom_subject }}"
+                   data-body="{{ group.course_custom_body }}">
+                <form method="post" action="{{ url_for('customize_class_alert') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="term_code" value="{{ group.term_code }}">
+                  <input type="hidden" name="course_code" value="{{ group.course_code }}">
+                  <p class="alert-copy-lead">Customize alerts for this class</p>
+                  <div class="alert-copy-parts" role="group" aria-label="What to customize">
+                    <label>
+                      <input type="radio" name="part" value="subject" required>
+                      Subject
+                    </label>
+                    <label>
+                      <input type="radio" name="part" value="body">
+                      Body
+                    </label>
+                  </div>
+                  <div class="copy-step-2">
+                    <label class="sr-only" for="class-copy-{{ group.term_code }}-{{ group.course_code | replace(' ', '-') }}">Custom message</label>
+                    <textarea id="class-copy-{{ group.term_code }}-{{ group.course_code | replace(' ', '-') }}"
+                              name="message" rows="2" maxlength="400"
+                              placeholder="Custom message"></textarea>
+                    <div class="btn-row">
+                      <button type="submit" class="btn small">Save</button>
+                      <button type="submit" name="clear" value="1" class="btn ghost small">Clear</button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </details>
+            <form method="post" action="{{ url_for('remove_class_watches') }}"
+                onsubmit="return confirm('Stop watching all sections of {{ group.course_code }} (term {{ group.term_code }})?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="term_code" value="{{ group.term_code }}">
+            <input type="hidden" name="course_code" value="{{ group.course_code }}">
+            <button type="submit" class="btn danger-ghost small">Remove class</button>
+          </form>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="table-wrap">
+            <table class="watch-section-table">
+              <thead>
+                <tr>
+                  <th>Section</th>
+                  <th class="hide-sm">Term</th>
+                  <th>Schedule</th>
+                  <th>Instructor</th>
+                  <th>Status</th>
+                  <th>Seats</th>
+                  <th class="hide-sm">Checked</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for w in group.watches %}
+                <tr data-watch-id="{{ w.id }}">
+                  <td class="mono">{{ w.section_id }}
+                    {% if w.resolved_custom_subject or w.resolved_custom_body %}
+                      <span class="badge checking" title="Custom alert text">Custom</span>
+                    {% endif %}
+                  </td>
+                  <td class="mono hide-sm">{{ w.term_code }}</td>
+                  <td>
+                    {% if w.schedule_text %}
+                      {{ w.schedule_text }}
+                    {% else %}
+                      <span class="muted">&mdash;</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% set research_rows = instructor_research.get(w.id, []) %}
+                    {% if research_rows %}
+                      {% for instructor in research_rows %}
+                      <div class="instructor-line">
+                        <span>{{ instructor.name }}</span>
+                        <span class="instructor-links">
+                          <a href="{{ instructor.url }}" target="_blank" rel="noopener noreferrer"
+                             {% if instructor.needs_lookup %}data-rmp-instructor="{{ instructor.name }}"{% endif %}>
+                            {{- 'RMP ' ~ instructor.rating_label ~ ' ↗' if instructor.rating_label else 'RMP ↗' -}}
+                          </a>
+                        </span>
+                      </div>
+                      {% endfor %}
+                    {% elif w.instructors %}
+                      {% for instructor in w.instructors %}
+                      <div class="instructor-line"><span>{{ instructor }}</span></div>
+                      {% endfor %}
+                    {% else %}
+                      <span class="muted">TBA</span>
+                    {% endif %}
+                  </td>
+                  <td data-cell="status">
+                    {% if w.paused %}
+                      <span class="badge paused">Paused</span>
+                    {% elif w.last_checked is none %}
+                      <span class="badge checking">Checking&hellip;</span>
+                    {% elif w.is_cancelled %}
+                      <span class="badge cancelled">Cancelled</span>
+                    {% elif w.is_open %}
+                      <span class="badge open">Open</span>
+                    {% else %}
+                      <span class="badge full">Full</span>
+                    {% endif %}
+                    {% if w.priority %}
+                      <span class="badge priority" title="Priority alert">🚨</span>
+                    {% endif %}
+                    {% if w.has_d_clearance is not none %}
+                      <span class="badge {{ 'clearance' if w.has_d_clearance else 'registration' }}"
+                            title="{{ 'D-clearance required' if w.has_d_clearance else 'Regular registration' }}">
+                        {{ 'D-clearance' if w.has_d_clearance else 'R' }}
+                      </span>
+                    {% endif %}
+                  </td>
+                  <td class="mono" data-cell="seats">
+                    {%- if w.registered_seats is not none -%}
+                      {{ w.registered_seats }}/{{ w.total_seats }}
+                    {%- else -%}
+                      &mdash;
+                    {%- endif -%}
+                  </td>
+                  <td class="muted hide-sm" data-cell="checked">{{ reltime(w.last_checked) }}</td>
+                  <td class="actions">
+                    <details class="watch-config">
+                      <summary class="watch-config-toggle"
+                               title="Configure this watch"
+                               aria-label="Configure {{ w.course_code }} section {{ w.section_id }}">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="3"/>
+                          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                        </svg>
+                      </summary>
+                      <div class="watch-config-menu">
+                        <details class="alert-copy nested">
+                          <summary class="btn ghost small">Customize alert</summary>
+                          <div class="alert-copy-menu"
+                               data-subject="{{ w.resolved_custom_subject }}"
+                               data-body="{{ w.resolved_custom_body }}">
+                            <form method="post" action="{{ url_for('customize_watch_alert', watch_id=w.id) }}">
+                              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                              <p class="alert-copy-lead">This section only</p>
+                              <div class="alert-copy-parts" role="group" aria-label="What to customize">
+                                <label>
+                                  <input type="radio" name="part" value="subject" required>
+                                  Subject
+                                </label>
+                                <label>
+                                  <input type="radio" name="part" value="body">
+                                  Body
+                                </label>
+                              </div>
+                              <div class="copy-step-2">
+                                <label class="sr-only" for="watch-copy-{{ w.id }}">Custom message</label>
+                                <textarea id="watch-copy-{{ w.id }}" name="message" rows="2"
+                                          maxlength="400" placeholder="Custom message"></textarea>
+                                <div class="btn-row">
+                                  <button type="submit" class="btn small">Save</button>
+                                  <button type="submit" name="clear" value="1" class="btn ghost small">Clear</button>
+                                </div>
+                              </div>
+                            </form>
+                          </div>
+                        </details>
+                        <form method="post" action="{{ url_for('toggle_watch_d_clearance_alert', watch_id=w.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <button type="submit" class="btn ghost small{% if w.alert_on_d_clearance_removal %} active-alert{% endif %}"
+                                  aria-pressed="{{ 'true' if w.alert_on_d_clearance_removal else 'false' }}"
+                                  title="{{ 'Turn off alerts when this section changes from D-clearance to R' if w.alert_on_d_clearance_removal else 'Alert me when this section changes from D-clearance to R' }}">
+                            {{ 'D → R on' if w.alert_on_d_clearance_removal else 'Alert D → R' }}
+                          </button>
+                        </form>
+                        <form method="post" action="{{ url_for('toggle_watch_priority', watch_id=w.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <button type="submit" class="btn ghost small{% if w.priority %} active-priority{% endif %}"
+                                  title="{{ 'Turn off priority alerts' if w.priority else 'Mark as priority — alerts include 🚨' }}">
+                            {{ '🚨 Priority' if w.priority else 'Priority' }}
+                          </button>
+                        </form>
+                        <form method="post" action="{{ url_for('toggle_watch_pause', watch_id=w.id) }}">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <button type="submit" class="btn ghost small">
+                            {{ 'Resume' if w.paused else 'Pause' }}
+                          </button>
+                        </form>
+                        <form method="post" action="{{ url_for('remove_watch', watch_id=w.id) }}"
+                              onsubmit="return confirm('Stop watching {{ w.course_code }} section {{ w.section_id }}?');">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <button type="submit" class="btn danger-ghost small">Remove</button>
+                        </form>
+                      </div>
+                    </details>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="tile plain s12">
+    <p class="muted" style="margin: 0;">
+      Seat counts refresh automatically. Pausing a watch keeps it on the list
+      but mutes its alerts. Turn on <strong>D → R</strong> for a section to be
+      notified when USC removes its D-clearance requirement. Priority watches
+      send a louder ntfy alert (max priority + 🚨 tag).
+    </p>
+  </div>
+  {% elif not course_watches %}
+  <div class="tile s12" style="text-align: center; padding: 2.5rem 1.5rem;">
+    <h2 style="margin-bottom: 0.4rem;">Nothing being watched yet</h2>
+    <p class="muted" style="margin: 0 0 1.25rem;">
+      Find a full section and we'll ping your phone the second a seat opens.
+    </p>
+    <a class="btn" href="{{ url_for('lookup') }}">Find classes</a>
+  </div>
+  {% endif %}
+
+  {% if course_watches %}
+  <div class="tile s12" id="new-section-alerts">
+    <div class="watch-toolbar">
+      <h2 style="margin: 0;">New-section alerts</h2>
+      <div class="watch-toolbar-actions">
+        <a class="btn small" href="{{ url_for('lookup') }}">Find classes</a>
+      </div>
+    </div>
+    <p class="muted" style="margin: 0.35rem 0 0.75rem;">
+      You'll hear when USC adds a section to these classes, even if you
+      aren't watching any of its current sections.
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Class</th>
+            <th class="hide-sm">Term</th>
+            <th>Sections listed</th>
+            <th class="hide-sm">Last alert</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cw in course_watches %}
+          <tr{% if cw.paused %} class="muted"{% endif %}>
+            <td>
+              <a href="{{ url_for('lookup', term_code=cw.term_code, course_code=cw.course_code) }}"><strong>{{ cw.course_code }}</strong></a>
+              {% if cw.course_name and cw.course_name != cw.course_code %}
+              <div class="muted">{{ cw.course_name }}</div>
+              {% endif %}
+            </td>
+            <td class="mono hide-sm">{{ cw.term_code }}</td>
+            <td>
+              {% if not cw.baselined %}
+                <span class="muted">Checking&hellip;</span>
+              {% elif cw.known_sections %}
+                <span class="mono">{{ cw.known_sections }}</span>
+              {% else %}
+                <span class="muted">None posted yet</span>
+              {% endif %}
+              {% if cw.paused %}<span class="badge">Paused</span>{% endif %}
+            </td>
+            <td class="hide-sm">
+              {% if cw.last_notified_at %}
+                <span class="mono">{{ cw.last_notified_at[:10] }}</span>
+              {% else %}
+                <span class="muted">&mdash;</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <div class="btn-row" style="justify-content: flex-end;">
+                <form method="post" action="{{ url_for('toggle_course_watch_pause', course_watch_id=cw.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn ghost small">{{ 'Resume' if cw.paused else 'Pause' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('remove_course_watch', course_watch_id=cw.id) }}"
+                      onsubmit="return confirm('Stop new-section alerts for {{ cw.course_code }}?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn danger-ghost small">Remove</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  const list = document.getElementById('watch-list');
+  if (!list) return;
+
+  list.addEventListener('toggle', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLDetailsElement)) return;
+    if (target.classList.contains('watch-config')) {
+      if (!target.open) return;
+      list.querySelectorAll('details.watch-config[open]').forEach((other) => {
+        if (other !== target) other.removeAttribute('open');
+      });
+      return;
+    }
+    if (target.classList.contains('alert-copy') && !target.classList.contains('nested')) {
+      if (!target.open) return;
+      list.querySelectorAll('details.alert-copy:not(.nested)[open]').forEach((other) => {
+        if (other !== target) other.removeAttribute('open');
+      });
+    }
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    const openMenus = list.querySelectorAll(
+      'details.watch-config[open], details.alert-copy:not(.nested)[open]'
+    );
+    if (!openMenus.length) return;
+    openMenus.forEach((menu) => {
+      if (!menu.contains(event.target)) menu.removeAttribute('open');
+    });
+  });
+
+  list.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.name !== 'part') return;
+    const menu = input.closest('.alert-copy-menu');
+    if (!menu) return;
+    const field = menu.querySelector('textarea[name="message"]');
+    if (!(field instanceof HTMLTextAreaElement)) return;
+    const key = input.value === 'body' ? 'body' : 'subject';
+    field.value = menu.getAttribute('data-' + key) || '';
+    field.focus();
+  });
+
+  const badge = (cls, text) => '<span class="badge ' + cls + '">' + text + '</span>';
+
+  async function refresh() {
+    let data;
+    try {
+      const res = await fetch('{{ url_for("api_status") }}', {
+        headers: { 'Accept': 'application/json' },
+      });
+      if (!res.ok) return;
+      data = await res.json();
+    } catch (err) {
+      return;
+    }
+    for (const w of data.watches) {
+      const row = list.querySelector('tr[data-watch-id="' + w.id + '"]');
+      if (!row) continue;
+      const status = row.querySelector('[data-cell="status"]');
+      const seats = row.querySelector('[data-cell="seats"]');
+      const checked = row.querySelector('[data-cell="checked"]');
+      let html;
+      if (w.paused) {
+        html = badge('paused', 'Paused');
+      } else if (w.last_checked === 'never') {
+        html = badge('checking', 'Checking\u2026');
+      } else if (w.is_cancelled) {
+        html = badge('cancelled', 'Cancelled');
+      } else if (w.is_open) {
+        html = badge('open', 'Open');
+      } else {
+        html = badge('full', 'Full');
+      }
+      if (w.priority) {
+        html += ' ' + badge('priority', '\uD83D\uDEA8');
+      }
+      if (w.has_d_clearance !== null) {
+        html += ' ' + (w.has_d_clearance
+          ? badge('clearance', 'D-clearance')
+          : badge('registration', 'R'));
+      }
+      status.innerHTML = html;
+      seats.textContent = w.registered_seats !== null
+        ? w.registered_seats + '/' + w.total_seats
+        : '\u2014';
+      checked.textContent = w.last_checked;
+    }
+  }
+
+  // A dashboard left open in a background tab asked once a minute around the
+  // clock (Nov 2026 audit). Only refresh while it can be seen, and catch up
+  // as soon as it comes back into view.
+  setInterval(() => {
+    if (!document.hidden) refresh();
+  }, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refresh();
+  });
+})();
+</script>
+{% endblock %}

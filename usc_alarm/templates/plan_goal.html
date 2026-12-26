@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Choose a graduation goal — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="plan-flow">
+  <nav class="planner-stepper" aria-label="Plan setup progress">
+    <span class="planner-step is-current"><b>1</b><span>Goal</span></span>
+    <span class="planner-step"><b>2</b><span>Workload</span></span>
+    <span class="planner-step"><b>3</b><span>Review</span></span>
+  </nav>
+
+  <form class="tile plan-flow-card" method="post" action="{{ url_for('plan_goal') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <p class="tile-kicker">Step 1 of 3</p>
+    <h1 class="plan-flow-title">When would you like to graduate?</h1>
+    <p class="muted plan-flow-intro">Choose a term. CoursePilot will tell you plainly if the timing looks too tight.</p>
+
+    <fieldset class="plan-fieldset">
+      <legend class="sr-only">Target graduation term</legend>
+      <div class="plan-choice-grid term-choices">
+        {% for term in term_choices %}
+        <label class="planner-choice">
+          <input type="radio" name="target_term" value="{{ term.code }}"
+                 {% if term.code == selected_target %}checked{% endif %} required>
+          <span class="planner-choice-body">
+            <strong>{{ term.label }}</strong>
+            <small>{{ term.note }}</small>
+          </span>
+          {% if term.recommended %}<span class="badge checking">Suggested</span>{% endif %}
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <fieldset class="plan-fieldset">
+      <legend>What matters most?</legend>
+      <div class="plan-choice-grid priority-choices">
+        {% for value, label, note in priorities %}
+        <label class="planner-choice">
+          <input type="radio" name="priority" value="{{ value }}"
+                 {% if value == selected_priority %}checked{% endif %} required>
+          <span class="planner-choice-body"><strong>{{ label }}</strong><small>{{ note }}</small></span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <div class="plan-flow-actions">
+      <a class="btn ghost" href="{{ url_for('plan_home') }}">Back to My plan</a>
+      <button class="btn" type="submit">Continue</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

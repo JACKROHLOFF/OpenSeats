@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Account workspaces — CoursePilot{% endblock %}
+{% block content %}
+<div class="bento">
+  <div class="tile cardinal s8" style="display: flex; flex-direction: column; justify-content: space-between; gap: 0.75rem;">
+    <div>
+      <p class="tile-kicker">Root Admin</p>
+      <h1 class="hero-title" style="font-size: 1.3rem;">Account workspaces</h1>
+      <p class="hero-sub muted" style="margin: 0.35rem 0 0;">
+        Open another user's site in a marked workspace. Your own watches and
+        settings stay untouched until you exit.
+      </p>
+    </div>
+    <a class="btn ghost small" href="{{ url_for('root_portal') }}" style="align-self: flex-start;">Back to Root</a>
+  </div>
+  <div class="tile soft stat s4">
+    <div class="value">{{ users | length }}</div>
+    <div class="label">Other accounts</div>
+  </div>
+
+  <div class="tile s12">
+    {% if users %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>User</th>
+            <th>Email</th>
+            <th>Access</th>
+            <th>Watches</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in users %}
+          <tr>
+            <td>
+              <strong>{{ u.username }}</strong>
+              {% if acting_as_user and acting_as_user.id == u.id %}
+              <span class="badge checking">open now</span>
+              {% endif %}
+              {% if u.is_root_admin %}<span class="badge root">Root Admin</span>
+              {% elif u.is_admin %}<span class="badge admin">admin</span>{% endif %}
+              {% if u.is_disabled %}<span class="badge cancelled">disabled</span>{% endif %}
+              {% if u.approval_status == 'pending' %}<span class="badge pending">pending</span>
+              {% elif u.approval_status == 'info_requested' %}<span class="badge checking">needs info</span>
+              {% elif u.approval_status == 'rejected' %}<span class="badge full">rejected</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if u.alert_email %}
+              {{ u.alert_email }}
+              {% else %}
+              <span class="muted">&mdash;</span>
+              {% endif %}
+            </td>
+            <td>{{ u.tier }}</td>
+            <td class="mono">{{ u.watch_count }}</td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_accounts_open') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="user_id" value="{{ u.id }}">
+                <button type="submit" class="btn small">Open workspace</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="margin: 0;">No other accounts yet.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

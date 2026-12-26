@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Review plan assumptions — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="plan-flow">
+  <nav class="planner-stepper" aria-label="Plan setup progress">
+    <a class="planner-step is-complete" href="{{ url_for('plan_goal') }}"><b>1</b><span>Goal</span></a>
+    <a class="planner-step is-complete" href="{{ url_for('plan_preferences') }}"><b>2</b><span>Workload</span></a>
+    <span class="planner-step is-current"><b>3</b><span>Review</span></span>
+  </nav>
+
+  <section class="tile plan-flow-card" aria-labelledby="assumptions-title">
+    <p class="tile-kicker">Step 3 of 3</p>
+    <h1 class="plan-flow-title" id="assumptions-title">Here is what CoursePilot can — and cannot — verify.</h1>
+    <p class="muted plan-flow-intro">
+      Schedule evidence is gathered automatically from USC’s published schedule.
+      Catalogue requirements still need a saved page for your exact STARS year
+      {% if prerequisite_catalogue_label %}({{ prerequisite_catalogue_label }}){% endif %}.
+    </p>
+
+    <div class="assumption-summary" aria-label="Assumption summary">
+      <div><strong>{{ coverage.confirmed }}</strong><span>published observations</span></div>
+      <div><strong>{{ coverage.predicted }}</strong><span>historical patterns</span></div>
+      <div><strong>{{ coverage.needs_review }}</strong><span>items needing review</span></div>
+    </div>
+
+    <div class="evidence-actions">
+      <form method="post" action="{{ url_for('plan_assumptions') }}" class="evidence-refresh-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="form_action" value="refresh_evidence">
+        <button type="submit" class="btn ghost small">Refresh schedule evidence</button>
+      </form>
+      {% if evidence_summary %}
+      <p class="muted evidence-refresh-meta">
+        Last refresh checked {{ evidence_summary.course_count }} courses across
+        {{ evidence_summary.term_count }} terms
+        ({{ evidence_summary.available }} offered · {{ evidence_summary.unavailable }} not listed{% if evidence_summary.failed %} · {{ evidence_summary.failed }} failed{% endif %}).
+      </p>
+      {% endif %}
+    </div>
+
+    {% if prerequisite_catalogue_label %}
+    <section class="assumption-group evidence-import" aria-labelledby="catalogue-import-title">
+      <div class="assumption-group-head">
+        <div>
+          <h2 id="catalogue-import-title">Add USC catalogue evidence</h2>
+          <p class="muted">
+            Import a saved Programs A–Z, program, or course page for
+            <strong>{{ prerequisite_catalogue_label }}</strong>.
+            Use Webpage, HTML Only — not .mhtml.
+          </p>
+        </div>
+        <span class="source-badge {{ 'official' if has_program_index else 'review' }}">
+          {{ 'Index ready' if has_program_index else 'Needs Programs A–Z' }}
+        </span>
+      </div>
+
+      {% if not has_program_index and programs_list_url %}
+      <div class="notice warn" style="margin: 0 0 0.85rem;">
+        <div>
+          <strong>Start with the Programs A–Z list for {{ prerequisite_catalogue_label }}.</strong>
+          Open
+          <a href="{{ programs_list_url }}" target="_blank" rel="noopener noreferrer">this USC page</a>,
+          save it as HTML Only, then import it below before individual programs.
+        </div>
+      </div>
+      {% endif %}
+
+      {% if missing_prerequisite_codes %}
+      <p class="form-hint" style="margin-top: 0;">
+        Still missing course pages for
+        {{ missing_prerequisite_codes[:8] | join(', ') }}{% if missing_prerequisite_codes | length > 8 %}…{% endif %}.
+      </p>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('plan_assumptions') }}"
+            enctype="multipart/form-data" class="catalogue-import-form plan-evidence-import">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="form_action" value="import_catalogue">
+        <div class="form-grid">
+          <div class="form-row" style="margin: 0;">
+            <label for="plan_source_url">USC catalogue page URL</label>
+            <input id="plan_source_url" name="source_url" type="url" required
+                   maxlength="1000" autocomplete="url" spellcheck="false"
+                   placeholder="https://catalogue.usc.edu/preview_…">
+          </div>
+          <div class="form-row" style="margin: 0;">
+            <label for="plan_catalogue_html">Saved HTML file</label>
+            <input id="plan_catalogue_html" name="catalogue_html" type="file"
+                   accept=".html,.htm,text/html" required>
+          </div>
+          <div class="form-row" style="margin: 0; align-self: end;">
+            <button type="submit" class="btn small">Import into this plan</button>
+          </div>
+        </div>
+        <p class="form-hint">
+          A trailing <span class="mono">returnto=</span> on the URL is fine.
+          CoursePilot never keeps the HTML file after import.
+        </p>
+      </form>
+    </section>
+    {% endif %}
+
+    <div class="assumption-groups">
+      {% for group in assumption_groups %}
+      <section class="assumption-group">
+        <div class="assumption-group-head">
+          <div><h2>{{ group.title }}</h2><p class="muted">{{ group.note }}</p></div>
+          <span class="source-badge {{ group.badge_class }}">{{ group.badge }}</span>
+        </div>
+        <div class="assumption-list">
+          {% for item in group["items"] %}
+          <div class="assumption-row">
+            <span class="assumption-state {{ item.state }}" aria-hidden="true"></span>
+            <div><strong>{{ item.title }}</strong><p>{{ item.detail }}</p></div>
+            {% if item.source_url %}<a href="{{ item.source_url }}" target="_blank" rel="noopener">Source</a>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+    </div>
+
+    {% if blockers %}
+    <div class="notice warn plan-assumption-warning">
+      <div>
+        <strong>{{ blockers | length }} planning item{{ 's' if blockers | length != 1 }} cannot be mapped to a specific course yet.</strong>
+        CoursePilot will keep visible placeholders instead of inventing an answer. The resulting plan is a draft for advisor verification.
+      </div>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('plan_assumptions') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="form_action" value="build">
+      <div class="plan-flow-actions">
+        <a class="btn ghost" href="{{ url_for('plan_preferences') }}">Back</a>
+        <button class="btn" type="submit">Build my plan</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

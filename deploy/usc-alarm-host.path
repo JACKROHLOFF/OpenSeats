@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for server maintenance requests from the app
+
+[Path]
+DirectoryNotEmpty=@DATA_DIR@/host-requests
+
+[Install]
+WantedBy=paths.target

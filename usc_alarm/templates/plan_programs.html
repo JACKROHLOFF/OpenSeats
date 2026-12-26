@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Compare USC programs — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="bento">
+  <section class="tile cardinal s5">
+    <p class="tile-kicker">Explore · Program comparison</p>
+    <h1 class="hero-title">Compare programs against the plan you already have.</h1>
+    <p class="hero-sub muted">Search the matching USC catalogue and compare up to three similar majors or minors side by side. CoursePilot keeps alternatives and prose rules visible instead of counting every listed course as required.</p>
+  </section>
+  <section class="tile s7 plan-search-card">
+    <form method="get" action="{{ url_for('plan_programs') }}">
+      <label for="program-query">What program are you considering?</label>
+      <div class="plan-search-row">
+        <input id="program-query" name="q" value="{{ query }}" placeholder="Example: Business Finance" required>
+        <select name="kind" aria-label="Program type">
+          <option value="minor" {% if kind == 'minor' %}selected{% endif %}>Minor</option>
+          <option value="major" {% if kind == 'major' %}selected{% endif %}>Major</option>
+        </select>
+        <button class="btn" type="submit">Compare</button>
+      </div>
+    </form>
+    <p class="form-hint">Official program identity is matched to your STARS catalogue year. No newer catalogue is substituted as academic evidence.</p>
+  </section>
+
+  {% if not report %}
+  <section class="tile s12 plan-empty-state">
+    <h2>Connect your USC record first</h2>
+    <p>A comparison needs your completed and in-progress coursework and exact catalogue year.</p>
+    <a class="btn" href="{{ url_for('plan_home') }}">Import STARS</a>
+  </section>
+  {% elif query and not results %}
+  <section class="tile s12 plan-empty-state">
+    <h2>No matching-year comparison yet</h2>
+    <p>{{ result_message or 'CoursePilot did not find a matching official program identity.' }}</p>
+    {% if catalogue_url %}<a class="btn ghost" href="{{ catalogue_url }}" target="_blank" rel="noopener">Open official USC programs</a>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if results %}
+  <section class="tile s12" aria-labelledby="comparison-summary-title">
+    <div class="plan-section-heading">
+      <div><p class="tile-kicker">Side-by-side</p><h2 id="comparison-summary-title">Similar {{ kind }} results</h2></div>
+      <p class="muted">A listed-course match is context, not a degree audit.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Evidence</th>{% for result in results %}<th scope="col">{{ result.title }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          <tr><th scope="row">Official page</th>{% for result in results %}<td><span class="source-badge {{ result.source_class }}">{{ result.status }}</span></td>{% endfor %}</tr>
+          <tr><th scope="row">Found in STARS</th>{% for result in results %}<td><strong>{{ result.already_completed }}</strong><br><small class="muted">listed course references</small></td>{% endfor %}</tr>
+          <tr><th scope="row">Prose rules to review</th>{% for result in results %}<td>{{ result.needs_review }}</td>{% endfor %}</tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="form-hint">Added units and terms are not computed because official rules include alternatives and double-counting policies CoursePilot does not flatten.</p>
+  </section>
+  {% endif %}
+
+  {% for result in results %}
+  <article class="tile s12 overlap-result">
+    <header class="overlap-result-head">
+      <div>
+        <p class="tile-kicker">Matching-year catalogue comparison</p>
+        <h2>{{ result.title }}</h2>
+        <p class="muted">USC Catalogue {{ result.catalogue_label }}{% if result.fetched_at %} · imported {{ result.fetched_at[:10] }}{% endif %}</p>
+      </div>
+      <div class="btn-row">
+        <span class="source-badge {{ result.source_class }}">{{ result.status }}</span>
+        {% if result.url %}<a class="btn ghost small" href="{{ result.url }}" target="_blank" rel="noopener">Official requirements</a>{% endif %}
+      </div>
+    </header>
+
+    {% if result.requirement_groups %}
+    <div class="overlap-stats">
+      <div><strong>{{ result.already_completed }}</strong><span>listed references found</span></div>
+      <div><strong>{{ result.needs_review }}</strong><span>rule group{{ '' if result.needs_review == 1 else 's' }} with prose to review</span></div>
+    </div>
+    <div class="overlap-meter" aria-label="{{ result.overlap_label }}"><span style="width: {{ result.overlap_percent }}%"></span></div>
+    <p class="form-hint">{{ result.overlap_label }}.</p>
+
+    <details open>
+      <summary>Requirement groups from the official page</summary>
+      <div class="published-course-stack" style="margin-top: .75rem;">
+        {% for group in result.requirement_groups %}
+        <section class="published-course">
+          <header class="published-course-head"><h3>{{ group.heading }}</h3><span class="source-badge {{ group.badge_class }}">{{ group.badge_label }}</span></header>
+          <div class="published-section-list">
+            {% for course in group.courses %}
+            <div class="published-section-row" style="grid-template-columns: minmax(0,1fr) auto;">
+              <div>
+                <div class="published-section-titleline"><strong>{{ course.code }}</strong>{% if course.title %}<span class="muted">{{ course.title }}</span>{% endif %}</div>
+                {% if course.offering %}<p class="published-section-schedule">Historical schedule: {{ course.offering.label }} · {{ course.offering.detail }}</p>{% endif %}
+              </div>
+              <span class="badge {{ 'open' if course.covered else 'checking' }}">{{ 'Found in STARS' if course.covered else 'Not found' }}</span>
+            </div>
+            {% endfor %}
+            {% for note in group.notes %}<div class="published-course-error">{{ note }}</div>{% endfor %}
+          </div>
+        </section>
+        {% endfor %}
+      </div>
+    </details>
+
+    {% if result.new_courses %}
+    <form class="overlap-add-form" method="post" action="{{ url_for('plan_programs') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="q" value="{{ query }}">
+      <input type="hidden" name="kind" value="{{ kind }}">
+      <input type="hidden" name="action" value="add_courses">
+      <input type="hidden" name="poid" value="{{ result.poid }}">
+      <fieldset class="plan-fieldset">
+        <legend>Add only the courses you intend to take</legend>
+        <div class="preference-checks overlap-course-checks">
+          {% for code in result.new_courses %}<label><input type="checkbox" name="course_code" value="{{ code }}"> {{ code }}</label>{% endfor %}
+        </div>
+      </fieldset>
+      <div class="btn-row"><button class="btn small" type="submit">Add selected courses to my plan</button><span class="form-hint">This records your choice; it does not mark every page reference as required.</span></div>
+    </form>
+    {% endif %}
+    {% else %}
+    <div class="notice info"><div><strong>{{ result.title }}</strong> is listed in the {{ result.catalogue_label }} catalogue, and its requirement details live on the official USC page for now.{% if result.url %} Read them with the <a href="{{ result.url }}" target="_blank" rel="noopener">official requirements page</a>.{% endif %} A CoursePilot operator can import a browser-saved copy to enable a side-by-side comparison here.</div></div>
+    {% endif %}
+
+    {% if result.policy_note %}<div class="notice info"><div><strong>USC policy layer.</strong> {{ result.policy_note }}{% if result.policy_url %} <a href="{{ result.policy_url }}" target="_blank" rel="noopener">Review official undergraduate policy</a>.{% endif %}</div></div>{% endif %}
+    <footer><p class="form-hint">Compares references on the matching-year official page. STARS and your advisor remain authoritative.</p></footer>
+  </article>
+  {% endfor %}
+
+  <div class="s12 plan-page-footer-actions"><a class="btn ghost" href="{{ url_for('plan_home') }}">Back to My plan</a></div>
+</div>
+{% endblock %}

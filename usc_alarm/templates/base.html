@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}CoursePilot{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_version) }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  {% set endpoint = request.endpoint or '' %}
+  {% set approved_user = current_user and (current_user.is_approved or current_user.is_admin or acting_as_user) %}
+  {% set explore_mode = endpoint in ('plan_programs', 'plan_graduate') %}
+  {% set schedule_mode = endpoint in ('dashboard', 'lookup') or endpoint.startswith('watch') or endpoint.startswith('plan_sections') %}
+  {% set account_mode = endpoint.startswith('settings') %}
+  {% set my_plan_mode = (endpoint.startswith('plan_') and not explore_mode and not schedule_mode) or endpoint.startswith('degree') %}
+  {% if acting_as_user %}
+  <div class="acting-as-banner" role="status">
+    <p>Viewing {{ acting_as_user.username }}'s account — this is not your own workspace.</p>
+    <form method="post" action="{{ url_for('root_accounts_exit') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn small">Exit to Root</button>
+    </form>
+  </div>
+  {% endif %}
+  <div class="shell">
+    <div class="topbar">
+      {% if approved_user %}
+        {% if not hide_plan %}
+          {% set home_url = url_for('plan_home') %}
+        {% elif not (hide_explore or (hide_sub_programs and hide_sub_graduate)) %}
+          {% if not hide_sub_programs %}
+            {% set home_url = url_for('plan_programs') %}
+          {% else %}
+            {% set home_url = url_for('plan_graduate') %}
+          {% endif %}
+        {% elif not (hide_schedule or (hide_sub_find_classes and hide_sub_seat_alerts)) %}
+          {% if not hide_sub_seat_alerts %}
+            {% set home_url = url_for('dashboard') %}
+          {% else %}
+            {% set home_url = url_for('lookup') %}
+          {% endif %}
+        {% else %}
+          {% set home_url = url_for('settings') %}
+        {% endif %}
+      {% elif current_user %}
+        {% if not (hide_schedule or hide_sub_seat_alerts) %}
+          {% set home_url = url_for('dashboard') %}
+        {% else %}
+          {% set home_url = url_for('pending_approval') %}
+        {% endif %}
+      {% else %}
+        {% set home_url = url_for('login') %}
+      {% endif %}
+      <a class="brand-tile" href="{{ home_url }}">
+        <span class="mark">USC</span> CoursePilot
+      </a>
+      {% if current_user %}
+      <nav class="nav-tile" aria-label="Primary">
+        {% if approved_user %}
+        {% if not hide_plan %}
+        <a href="{{ url_for('plan_home') }}" {% if my_plan_mode %}class="active" aria-current="page"{% endif %}>My plan</a>
+        {% endif %}
+        {% if not (hide_explore or (hide_sub_programs and hide_sub_graduate)) %}
+        <a href="{{ url_for('plan_programs') }}" {% if explore_mode %}class="active" aria-current="page"{% endif %}>Explore</a>
+        {% endif %}
+        {% if not (hide_schedule or (hide_sub_find_classes and hide_sub_seat_alerts)) %}
+        <a href="{{ url_for('dashboard') if not hide_sub_seat_alerts else url_for('lookup') }}" {% if schedule_mode %}class="active" aria-current="page"{% endif %}>Schedule</a>
+        {% endif %}
+        <a href="{{ url_for('settings') }}" {% if account_mode %}class="active" aria-current="page"{% endif %}>Account</a>
+        <span class="nav-spacer"></span>
+        {% if session_user and session_user.is_admin and not acting_as_user %}
+        <span class="nav-utility-links" aria-label="Administration">
+          <a class="nav-admin-link{% if endpoint in ('admin', 'admin_logs') %} active{% endif %}" href="{{ url_for('admin') }}">Admin</a>
+          {% if session_user.is_root_admin %}
+          <a class="nav-admin-link{% if endpoint.startswith('root') %} active{% endif %}" href="{{ url_for('root_portal') }}">Root</a>
+          {% endif %}
+        </span>
+        {% endif %}
+        {% else %}
+        <a href="{{ url_for('pending_approval') }}" {% if request.endpoint == 'pending_approval' %}class="active"{% endif %}>Awaiting approval</a>
+        <span class="nav-spacer"></span>
+        {% endif %}
+        <span class="nav-user">{{ current_user.username }}</span>
+        <form class="inline" method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="linklike">Sign out</button>
+        </form>
+      </nav>
+      {% else %}
+      <span></span>
+      {% endif %}
+    </div>
+
+    {% if approved_user and explore_mode and not hide_explore %}
+    <nav class="subnav" aria-label="Explore tools">
+      <span class="subnav-label">Explore</span>
+      {% if not hide_sub_programs %}
+      <a href="{{ url_for('plan_programs') }}" {% if endpoint == 'plan_programs' %}class="active" aria-current="page"{% endif %}>Programs</a>
+      {% endif %}
+      {% if not hide_sub_graduate %}
+      <a href="{{ url_for('plan_graduate') }}" {% if endpoint == 'plan_graduate' %}class="active" aria-current="page"{% endif %}>Graduate goal</a>
+      {% endif %}
+    </nav>
+    {% elif approved_user and schedule_mode and not hide_schedule %}
+    <nav class="subnav" aria-label="Schedule tools">
+      <span class="subnav-label">Schedule</span>
+      {% if not hide_sub_find_classes %}
+      <a href="{{ url_for('lookup') }}" {% if endpoint == 'lookup' or endpoint.startswith('plan_sections') %}class="active" aria-current="page"{% endif %}>Find classes</a>
+      {% endif %}
+      {% if not hide_sub_seat_alerts %}
+      <a href="{{ url_for('dashboard') }}" {% if endpoint == 'dashboard' or endpoint.startswith('watch') %}class="active" aria-current="page"{% endif %}>Seat alerts</a>
+      {% endif %}
+    </nav>
+    {% endif %}
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="flash {{ category }}"
+               role="{% if category in ('error', 'warning') %}alert{% else %}status{% endif %}"
+               {% if category not in ('error', 'warning') %}aria-live="polite"{% endif %}>
+            {{ message }}
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <main style="display: flex; flex-direction: column; gap: var(--gap); flex: 1;">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer-tile">
+      <span>
+        {% if poller_paused %}
+          <span class="dot warn"></span>Seat alerts paused by admin
+        {% elif poller_running %}
+          <span class="dot ok"></span>Seat alerts active
+        {% else %}
+          <span class="dot bad"></span>Seat alert monitor offline
+        {% endif %}
+      </span>
+      <span>Seat data from classes.usc.edu &middot; alerts via ntfy.sh and Gmail &middot; <a href="{{ url_for('privacy') }}">Privacy</a></span>
+    </footer>
+  </div>
+  <script>
+  (function () {
+    var CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+    function storageKey(panel) {
+      return 'usc-panel:' + (panel.getAttribute('data-panel') || panel.id || '');
+    }
+
+    function ensureInner(body) {
+      if (!body || body.querySelector(':scope > .panel-body-inner')) return;
+      var inner = document.createElement('div');
+      inner.className = 'panel-body-inner';
+      while (body.firstChild) inner.appendChild(body.firstChild);
+      body.appendChild(inner);
+    }
+
+    function panelToggle(panel) {
+      return panel.querySelector(':scope > .panel-toggle')
+        || panel.querySelector(':scope > .panel-head > .panel-toggle');
+    }
+
+    function ensureToggleButton(panel) {
+      var toggle = panelToggle(panel);
+      if (!toggle) return null;
+      // Pinned sections used a non-button heading — promote to a real control.
+      if (toggle.tagName !== 'BUTTON') {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = toggle.className || 'panel-toggle';
+        btn.innerHTML = toggle.innerHTML;
+        toggle.replaceWith(btn);
+        toggle = btn;
+      }
+      return toggle;
+    }
+
+    function setOpen(panel, open, persist) {
+      panel.classList.toggle('is-open', open);
+      var toggle = panelToggle(panel);
+      if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var body = panel.querySelector(':scope > .panel-body');
+      if (body) {
+        body.hidden = false;
+        if ('inert' in body) body.inert = !open;
+        body.setAttribute('aria-hidden', open ? 'false' : 'true');
+      }
+      if (persist === false) return;
+      var key = storageKey(panel);
+      if (key === 'usc-panel:') return;
+      try {
+        // Remember both open and closed so default-open panels can stay shut.
+        sessionStorage.setItem(key, open ? '1' : '0');
+      } catch (e) {}
+    }
+
+    document.querySelectorAll('.tile.panel').forEach(function (panel) {
+      var body = panel.querySelector(':scope > .panel-body');
+      ensureInner(body);
+
+      var toggle = ensureToggleButton(panel);
+      if (!toggle) return;
+
+      if (!toggle.querySelector('.panel-chevron')) {
+        var chev = document.createElement('span');
+        chev.className = 'panel-chevron';
+        chev.innerHTML = CHEVRON;
+        var meta = toggle.querySelector('.panel-toggle-meta');
+        if (meta) meta.appendChild(chev);
+        else toggle.appendChild(chev);
+      }
+
+      var key = storageKey(panel);
+      var remembered = null;
+      try {
+        var raw = sessionStorage.getItem(key);
+        if (raw === '1') remembered = true;
+        if (raw === '0') remembered = false;
+      } catch (e) {}
+      var hashOpen = !!(panel.id && window.location.hash === '#' + panel.id);
+      var startOpen = hashOpen
+        || (remembered !== null ? remembered : panel.classList.contains('is-open'));
+      setOpen(panel, startOpen, false);
+
+      toggle.addEventListener('click', function (e) {
+        if (e.target.closest('a, button.btn, input, select, label, form')) return;
+        setOpen(panel, !panel.classList.contains('is-open'), true);
+      });
+    });
+  })();
+  (function () {
+    // Fill in Rate My Professors ratings for instructors that were not in the
+    // local cache when the page rendered. Lookups run one at a time because
+    // the server throttles live RMP requests; each result is cached server-
+    // side, so repeat visits render instantly without this pass.
+    var targets = document.querySelectorAll('[data-rmp-instructor]');
+    if (!targets.length) return;
+    var byName = Object.create(null);
+    targets.forEach(function (el) {
+      var name = (el.getAttribute('data-rmp-instructor') || '').trim();
+      if (!name) return;
+      (byName[name] = byName[name] || []).push(el);
+    });
+    var names = Object.keys(byName).slice(0, 15);
+    var index = 0;
+    function next() {
+      if (index >= names.length) return;
+      var name = names[index++];
+      fetch('/api/rmp/instructor?name=' + encodeURIComponent(name), {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' }
+      }).then(function (resp) {
+        if (!resp.ok) throw new Error('no match');
+        return resp.json();
+      }).then(function (data) {
+        var prof = data && data.professor;
+        if (!prof || typeof prof.overall_rating !== 'number') return;
+        byName[name].forEach(function (el) {
+          el.textContent = 'RMP ' + prof.overall_rating.toFixed(1) + '/5 ↗';
+          if (prof.profile_url) el.href = prof.profile_url;
+          if (typeof prof.total_ratings === 'number' && prof.total_ratings > 0) {
+            el.title = prof.total_ratings + ' rating' +
+              (prof.total_ratings === 1 ? '' : 's') + ' on Rate My Professors';
+          }
+        });
+      }).catch(function () {
+        // Leave the search link untouched when no profile matches.
+      }).then(next, next);
+    }
+    next();
+  })();
+  </script>
+  {% block scripts %}{% endblock %}
+  {% if audit_beacon %}
+  <script>
+  // Temporary performance audit: report this page's load timing (no identifiers).
+  addEventListener('load', function () {
+    setTimeout(function () {
+      var nav = performance.getEntriesByType('navigation')[0];
+      if (!nav || !navigator.sendBeacon) return;
+      var css = performance.getEntriesByType('resource').filter(function (r) {
+        return r.name.indexOf('/static/app.css') !== -1;
+      })[0];
+      var form = new FormData();
+      form.append('csrf_token', {{ csrf_token | tojson }});
+      form.append('m', JSON.stringify({
+        e: {{ (request.endpoint or '') | tojson }},
+        ttfb: nav.responseStart - nav.requestStart,
+        dcl: nav.domContentLoadedEventEnd,
+        load: nav.loadEventEnd || performance.now(),
+        tx: nav.transferSize,
+        // No entry at all means Chrome's memory cache served it.
+        css: !css || css.deliveryType === 'cache' || css.transferSize === 0 ? 'cache' : 'net',
+        w: innerWidth,
+        ct: (navigator.connection || {}).effectiveType || '',
+        dm: navigator.deviceMemory || 0
+      }));
+      navigator.sendBeacon('{{ url_for("audit_beacon") }}', form);
+    }, 0);
+  });
+  </script>
+  {% endif %}
+</body>
+</html>

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Sign in — CoursePilot{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-hero">
+    <span class="mark">USC</span>
+    <div class="name">CoursePilot</div>
+    <div class="sub">Seat alarms and degree planning for USC.</div>
+  </div>
+  <div class="card">
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-row">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required autofocus>
+      </div>
+      <div class="form-row">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn" style="width: 100%;">Sign in</button>
+    </form>
+  </div>
+  {% if registration_open %}
+  <p class="auth-alt">New here? <a href="{{ url_for('register') }}">Create an account</a></p>
+  {% endif %}
+</div>
+{% endblock %}

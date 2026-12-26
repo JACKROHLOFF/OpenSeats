@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block title %}{{ active.label }} draft — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="bento plan-result-page">
+  <section class="tile cardinal s8 plan-result-hero" aria-labelledby="plan-result-title">
+    <p class="tile-kicker">Plan draft</p>
+    <h1 class="hero-title" id="plan-result-title">
+      {% if active.reaches_target %}A possible path to {{ active.target_label }}{% else %}This draft does not reach {{ active.target_label }}{% endif %}
+    </h1>
+    <div class="plan-result-status">
+      <span class="source-badge {{ active.status_class }}">{{ active.status_label }}</span>
+    </div>
+    <p class="plan-result-lede">{{ active.summary }}</p>
+    <div class="plan-result-actions">
+      <a class="btn cardinal-ghost" href="{{ url_for('plan_preferences') }}">Edit settings</a>
+    </div>
+  </section>
+
+  <aside class="tile gold s4 plan-result-snapshot" aria-label="Plan snapshot">
+    <p class="tile-kicker">Plan snapshot</p>
+    <div class="plan-snapshot-primary">
+      <strong>{{ active.completion_label }}</strong>
+      <span>Last planned term</span>
+    </div>
+    <div class="plan-snapshot-grid">
+      <div>
+        <strong>{{ active.regular_term_count }}</strong>
+        <span>fall/spring term{{ '' if active.regular_term_count == 1 else 's' }}</span>
+      </div>
+      <div>
+        <strong>{% if active.units_estimated %}About {% endif %}{{ active.planned_units }}</strong>
+        <span>{{ 'estimated units' if active.units_estimated else 'units shown' }}</span>
+      </div>
+    </div>
+  </aside>
+
+  {% if plan.stale_at %}
+  <div class="notice warn s12 plan-stale-notice">
+    <div><strong>This draft is out of date.</strong> Your STARS report, settings, or course evidence changed after it was built.</div>
+    <a class="btn small" href="{{ url_for('plan_goal') }}">Rebuild draft</a>
+  </div>
+  {% endif %}
+
+  <section class="tile s12 plan-scenario-bar" aria-labelledby="scenario-title">
+    <div>
+      <p class="tile-kicker">Plan version</p>
+      <h2 id="scenario-title">Viewing {{ active.label }}</h2>
+    </div>
+    <div class="plan-scenario-controls">
+      <nav class="plan-switcher" aria-label="Plan versions">
+        {% for scenario in scenarios %}
+        <a href="{{ url_for('plan_result', scenario_id=plan.id, scenario=scenario.key) }}"
+           {% if scenario.key == active.key %}class="is-active" aria-current="page"{% endif %}>
+          {{ scenario.label }}
+        </a>
+        {% endfor %}
+      </nav>
+      {% if active.key == saved_key %}
+      <span class="plan-current-version">Current version</span>
+      {% else %}
+      <form method="post" action="{{ url_for('plan_result_select', scenario_id=plan.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="scenario" value="{{ active.key }}">
+        <button class="btn small" type="submit">Use this version</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if active.blocker_count %}
+  <div class="notice warn s12 plan-blocker-notice">
+    <div>
+      <strong>This version needs changes.</strong>
+      {{ active.blocker_count }} placement issue{{ '' if active.blocker_count == 1 else 's' }} need{{ 's' if active.blocker_count == 1 else '' }} a decision.
+      <a href="#plan-checks">Review the checks</a>.
+    </div>
+  </div>
+  {% endif %}
+
+  <section class="tile s12 plan-timeline-shell" aria-labelledby="timeline-title">
+    <div class="plan-section-heading timeline-heading">
+      <div>
+        <p class="tile-kicker">Term by term</p>
+        <h2 id="timeline-title">Courses by term</h2>
+        <p class="muted">Open a course only when you want its placement details.</p>
+      </div>
+      <button class="btn ghost small" type="button" onclick="window.print()">Print draft</button>
+    </div>
+
+    <div class="semester-rail">
+      {% for term in active.terms %}
+      <article class="semester-card" id="term-{{ term.code }}">
+        <header class="semester-card-head">
+          <div>
+            <p class="semester-sequence">Term {{ loop.index }}</p>
+            <h3>{{ term.label }}</h3>
+          </div>
+          <div class="semester-units">
+            <strong>{% if term.units_estimated %}About {% endif %}{{ term.units }} units</strong>
+            <span>{{ term.load_label }}</span>
+          </div>
+        </header>
+
+        <div class="course-plan-list">
+          {% if term.courses %}
+          {% for course in term.courses %}
+          <div class="course-plan-row {{ 'needs-review' if course.needs_review else '' }}">
+            <div class="course-plan-main">
+              <div class="course-plan-code">
+                <strong>{{ course.code }}</strong>
+                <span>{% if course.units_estimated %}about {% endif %}{{ course.units }} units</span>
+              </div>
+              <div class="course-plan-purpose">
+                <strong>{{ course.purpose }}</strong>
+                {% if course.is_placeholder %}<span>Specific course{{ 's' if course.group_count > 1 else '' }} not chosen yet</span>{% endif %}
+              </div>
+            </div>
+            <div class="course-plan-meta">
+              <span class="source-badge {{ course.source_class }}">{{ course.confidence_label }}</span>
+            </div>
+            <details class="course-why">
+              <summary>Placement details</summary>
+              <div class="course-why-body">
+                <dl>
+                  <div><dt>STARS item</dt><dd>{{ course.requirement }}</dd></div>
+                  <div><dt>Why this term</dt><dd>{{ course.placement_reason }}</dd></div>
+                  <div><dt>Evidence used</dt><dd>{{ course.evidence }}</dd></div>
+                  <div><dt>Prerequisite check</dt><dd>{{ course.prerequisites }}{% if course.prerequisite_source %}<small class="prereq-source">{{ course.prerequisite_source }}</small>{% endif %}</dd></div>
+                  {% if course.alternatives %}<div><dt>Other course options</dt><dd>{{ course.alternatives | join(', ') }}</dd></div>{% endif %}
+                </dl>
+                {% if course.is_placeholder and course.alternatives %}
+                <form class="btn-row" method="post" action="{{ url_for('plan_choose_course') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="scenario_id" value="{{ plan.id }}">
+                  <input type="hidden" name="scenario" value="{{ active.key }}">
+                  <select name="course_code" aria-label="Course option for {{ course.requirement }}">
+                    {% for option in course.alternatives %}<option value="{{ option }}">{{ option }}</option>{% endfor %}
+                  </select>
+                  <button class="btn small" type="submit">Use this course</button>
+                  <span class="form-hint">Records your choice as a planning assumption; rebuild the draft to place it.</span>
+                </form>
+                {% endif %}
+              </div>
+            </details>
+          </div>
+          {% endfor %}
+          {% else %}
+          <div class="semester-empty"><strong>No courses planned</strong><span>Left open in this draft.</span></div>
+          {% endif %}
+        </div>
+
+        {% if term.note or term.can_schedule %}
+        <footer class="semester-card-foot">
+          {% if term.note %}<span>{{ term.note }}</span>{% else %}<span aria-hidden="true"></span>{% endif %}
+          {% if term.can_schedule %}
+          <a class="btn small" href="{{ url_for('plan_sections', scenario_id=plan.id, term_code=term.code, scenario=active.key) }}">Choose published sections</a>
+          {% endif %}
+        </footer>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if active.warnings %}
+  <section class="tile s12 plan-checks" id="plan-checks" aria-labelledby="plan-checks-title">
+    <div class="plan-section-heading">
+      <div>
+        <p class="tile-kicker">Checks and assumptions</p>
+        <h2 id="plan-checks-title">Check these before you rely on the draft</h2>
+      </div>
+      <p class="muted">Repeated warnings are grouped. Open a row only if you need the details.</p>
+    </div>
+    <div class="plan-check-list">
+      {% for warning in active.warnings %}
+      <details class="plan-check {{ warning.severity }}">
+        <summary>
+          <span class="plan-check-heading">
+            <span class="plan-check-label">{{ warning.label }}</span>
+            <strong>{{ warning.title }}</strong>
+          </span>
+          <span class="plan-check-toggle">Details</span>
+        </summary>
+        <div class="plan-check-body">
+          {% if warning.details %}
+          <ul class="plan-check-notes">
+            {% for detail in warning.details %}<li>{{ detail }}</li>{% endfor %}
+          </ul>
+          {% else %}
+          <p>{{ warning.detail }}</p>
+          {% endif %}
+          {% if warning.action_url %}<a class="btn ghost small" href="{{ warning.action_url }}">{{ warning.action_label }}</a>{% endif %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <aside class="tile goldsoft s12 confidence-note">
+    <strong>Before registering</strong>
+    <span>Check this draft in STARS, confirm courses in USC’s published schedule, and review it with your advisor.</span>
+  </aside>
+</div>
+{% endblock %}

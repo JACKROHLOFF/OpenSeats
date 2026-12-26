@@ -1,0 +1,734 @@
+{% extends "base.html" %}
+{% block title %}Admin — CoursePilot{% endblock %}
+{% block content %}
+<div class="bento">
+  <div class="tile cardinal s3" style="display: flex; flex-direction: column; justify-content: space-between; gap: 1rem;">
+    <div>
+      <p class="tile-kicker">Admin</p>
+      <h1 class="hero-title" style="font-size: 1.3rem;">Control room</h1>
+    </div>
+    <a class="btn gold small" href="{{ url_for('admin_logs') }}" style="align-self: flex-start;">View full logs</a>
+  </div>
+  <div class="tile stat s3">
+    <div class="value">{{ users | length }}</div>
+    <div class="label">Accounts</div>
+  </div>
+  <div class="tile gold stat s3">
+    <div class="value">{{ watch_counts.active }}{% if watch_counts.paused %}<span style="font-size: 0.9rem; font-weight: 600;"> +{{ watch_counts.paused }} paused</span>{% endif %}</div>
+    <div class="label">Active watches</div>
+  </div>
+  <div class="tile stat s3">
+    <div class="value">{{ tracked_sections }}</div>
+    <div class="label">Sections tracked</div>
+  </div>
+  <div class="tile stat s4">
+    <div class="value">{{ stats_24h.polls }}</div>
+    <div class="label">Polls (24h)</div>
+  </div>
+  <div class="tile soft stat s4">
+    <div class="value">{{ stats_24h.notifications }}</div>
+    <div class="label">Alerts sent (24h)</div>
+  </div>
+  <div class="tile stat s4">
+    <div class="value">{{ stats_24h.api_errors }}</div>
+    <div class="label">API errors (24h)</div>
+  </div>
+
+  <div class="tile panel is-open s12" data-panel="admin-accounts">
+    <button type="button" class="panel-toggle" aria-expanded="true">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon gold">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Accounts</h2>
+            <p class="panel-sub">{{ users | length }} account{{ 's' if users | length != 1 }} · permissions, limits, and access</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta"></span>
+    </button>
+    <div class="panel-body">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>User</th>
+            <th>Email</th>
+            <th>Access</th>
+            <th>Watches</th>
+            <th class="hide-sm">Last login</th>
+            <th class="hide-sm">Joined</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in users %}
+          <tr>
+            <td>
+              <strong>{{ u.username }}</strong>
+              {% if u.is_root_admin %}<span class="badge root">Root Admin</span>
+              {% elif u.is_admin %}<span class="badge admin">admin</span>{% endif %}
+              {% if u.is_disabled %}<span class="badge cancelled">disabled</span>{% endif %}
+              {% if u.approval_status == 'pending' %}<span class="badge pending">pending</span>
+              {% elif u.approval_status == 'info_requested' %}<span class="badge checking">needs info</span>
+              {% elif u.approval_status == 'rejected' %}<span class="badge full">rejected</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if u.alert_email %}
+              {{ u.alert_email }}
+              {% if u.email_verified %}
+              <span class="badge open">verified</span>
+              {% else %}
+              <span class="badge checking">unverified</span>
+              {% endif %}
+              {% else %}
+              <span class="muted">&mdash;</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if u.is_admin and u.id == current_user.id and not u.is_root_admin %}
+              <div class="access-form">
+                <form method="post"
+                      action="{{ url_for('admin_user_permissions', user_id=u.id) }}"
+                      class="access-form-row">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <select name="permission_level" aria-label="Your privilege level">
+                    <option value="basic" {% if u.permission_level == 'basic' %}selected{% endif %}>Basic</option>
+                    <option value="expanded" {% if u.permission_level == 'expanded' %}selected{% endif %}>Expanded</option>
+                  </select>
+                  <button type="submit" class="btn ghost small">Save</button>
+                </form>
+                <div class="access-form-row">
+                  {% if u.has_unlimited_sections %}
+                  <span class="badge open" title="No section limit">∞</span>
+                  {% else %}
+                  <span class="mono">{{ u.effective_section_limit }}</span>
+                  {% endif %}
+                  <form method="post"
+                        action="{{ url_for('admin_user_action', user_id=u.id) }}"
+                        onsubmit="return confirm('Revoke your own admin access? You will become a regular user at your saved privilege level.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="action" value="toggle-admin">
+                    <input type="hidden" name="permission_level" value="{{ u.permission_level }}">
+                    <button type="submit" class="btn ghost small">Revoke admin</button>
+                  </form>
+                </div>
+              </div>
+              {% else %}
+              <form method="post"
+                    action="{{ url_for('admin_user_permissions', user_id=u.id) }}"
+                    class="access-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="access-form-row">
+                  {% if u.is_root_admin %}
+                  <span class="badge root">Root Admin</span>
+                  {% elif u.is_admin %}
+                  <span class="badge admin">admin</span>
+                  {% else %}
+                  <select name="permission_level" aria-label="Permission level for {{ u.username }}">
+                    <option value="basic" {% if u.permission_level == 'basic' %}selected{% endif %}>Basic</option>
+                    <option value="expanded" {% if u.permission_level == 'expanded' %}selected{% endif %}>Expanded</option>
+                  </select>
+                  {% endif %}
+                </div>
+                <div class="access-form-row">
+                  {% if u.is_root_admin and not current_user.is_root_admin %}
+                  {% if u.has_unlimited_sections %}
+                  <span class="badge open" title="No section limit">∞</span>
+                  {% else %}
+                  <span class="mono">{{ u.effective_section_limit }}</span>
+                  {% endif %}
+                  {% elif u.has_unlimited_sections and (u.is_admin or u.permission_level != 'expanded') %}
+                  <span class="badge open" title="No section limit">∞</span>
+                  <input type="number" name="section_limit" min="1"
+                         max="{{ max_section_limit }}" value="25"
+                         aria-label="Section limit for {{ u.username }}"
+                         title="Set a section limit">
+                  <button type="submit" class="btn ghost small">Save</button>
+                  {% else %}
+                  <input type="number" name="section_limit" min="1"
+                         max="{{ expanded_section_limit if (not u.is_admin and u.permission_level == 'expanded') else max_section_limit }}"
+                         value="{{ u.effective_section_limit if u.effective_section_limit is not none else u.course_limit }}"
+                         aria-label="Section limit for {{ u.username }}"
+                         title="{% if not u.is_admin and u.permission_level == 'expanded' %}Expanded max {{ expanded_section_limit }}{% else %}Section limit{% endif %}">
+                  <button type="submit" class="btn ghost small">Save</button>
+                  {% if u.is_admin or u.permission_level != 'expanded' %}
+                  <button type="submit" name="no_limit" value="1" class="btn ghost small"
+                          title="Remove section limit">No limit</button>
+                  {% endif %}
+                  {% endif %}
+                </div>
+              </form>
+              {% endif %}
+            </td>
+            <td class="mono">{{ u.watch_count }}</td>
+            <td class="muted hide-sm">{{ reltime(u.last_login_at) }}</td>
+            <td class="muted hide-md">{{ u.created_at[:10] }}</td>
+            <td class="actions account-actions">
+              {% if u.id == current_user.id %}
+              <span class="muted">you</span>
+              {% elif u.is_root_admin and not current_user.is_root_admin %}
+              <span class="muted">protected</span>
+              {% else %}
+              <div class="btn-row">
+                {% if not u.is_root_admin and current_user.is_root_admin %}
+                <form method="post" action="{{ url_for('admin_user_action', user_id=u.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="action" value="toggle-admin">
+                  <button type="submit" class="btn ghost small">
+                    {{ 'Revoke admin' if u.is_admin else 'Make admin' }}
+                  </button>
+                </form>
+                {% endif %}
+                {% if not u.is_root_admin and (current_user.is_root_admin or not u.is_admin) %}
+                <form method="post" action="{{ url_for('admin_user_action', user_id=u.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="action" value="toggle-disabled">
+                  <button type="submit" class="btn ghost small">
+                    {{ 'Enable' if u.is_disabled else 'Disable' }}
+                  </button>
+                </form>
+                {% endif %}
+                {% if current_user.is_root_admin or not u.is_admin %}
+                <form method="post" action="{{ url_for('admin_user_action', user_id=u.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="action" value="reset-password">
+                  <button type="submit" class="btn ghost small">Reset</button>
+                </form>
+                {% endif %}
+                {% if not u.is_root_admin and (current_user.is_root_admin or not u.is_admin) %}
+                <form method="post" action="{{ url_for('admin_user_action', user_id=u.id) }}"
+                      onsubmit="return confirm('Delete {{ u.username }} and all their watches? This cannot be undone.');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="action" value="delete">
+                  <button type="submit" class="btn danger-ghost small">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    </div>
+  </div>
+
+  <div class="panel-stack">
+
+  <div class="tile panel" data-panel="admin-poll-activity">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon cardinal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3v18h18"/>
+              <path d="m7 16 4-4 4 4 5-6"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Poll activity — last 24 hours</h2>
+            <p class="panel-sub">{{ stats_24h.polls }} polls · {{ stats_24h.notifications }} alerts · {{ stats_24h.api_errors }} errors</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        <span class="badge cancelled">Chart</span>
+      </span>
+    </button>
+    <div class="panel-body">
+      <div class="chart">
+        {% for point in series %}
+        <div class="bar {% if point.notifications %}has-alerts{% endif %}"
+             style="height: {{ (point.polls / max_series_polls * 100) | round(1) }}%;"
+             data-tip="{{ point.label }} UTC&#10;{{ point.polls }} polls, {{ point.api_calls }} API calls&#10;{{ point.notifications }} alerts, {{ point.api_errors }} errors"></div>
+        {% endfor %}
+      </div>
+      <div class="chart-labels">
+        <span>{{ series[0].label }} UTC</span>
+        <span>{{ series[-1].label }} UTC</span>
+      </div>
+      <p class="muted" style="margin-bottom: 0;">
+        Darker bars are hours where alerts were sent.
+        7-day totals: {{ stats_7d.polls }} polls, {{ stats_7d.api_calls }} API calls,
+        {{ stats_7d.notifications }} alerts, {{ stats_7d.api_errors }} errors.
+      </p>
+    </div>
+  </div>
+
+  <div class="tile panel" data-panel="admin-watcher">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon success">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Watcher controls</h2>
+            <p class="panel-sub">Pause, poll now, interval, registration, approval</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if poller_paused %}
+        <span class="badge paused">Paused</span>
+        {% elif poller_running %}
+        <span class="badge open">Running</span>
+        {% else %}
+        <span class="badge full">Stopped</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          <tr>
+            <td>Status</td>
+            <td>
+              {% if poller_paused %}
+                <span class="badge paused">Paused</span>
+              {% elif poller_running %}
+                <span class="badge open">Running</span>
+              {% else %}
+                <span class="badge full">Stopped</span>
+              {% endif %}
+              {% if uptime %}<span class="muted">up {{ uptime }}</span>{% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('admin_poller') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="{{ 'resume' if poller_paused else 'pause' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Resume' if poller_paused else 'Pause' }}
+                </button>
+              </form>
+              <form method="post" action="{{ url_for('admin_poller') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="poll-now">
+                <button type="submit" class="btn ghost small">Poll now</button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Last poll</td>
+            <td colspan="2">
+              {% if last_poll_at %}
+                {{ reltime(last_poll_at) }}
+                {% if last_poll_ms is not none %}<span class="muted">took {{ last_poll_ms }} ms</span>{% endif %}
+              {% else %}
+                <span class="muted">none since restart</span>
+              {% endif %}
+              {% if stats_24h.polls %}
+                <span class="muted">&middot; avg {{ avg_latency }} ms over 24h</span>
+              {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <td>Poll interval</td>
+            <td colspan="2">
+              <form method="post" action="{{ url_for('admin_poller') }}"
+                    style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="interval">
+                <input type="number" name="poll_interval_seconds" min="15" step="5"
+                       value="{{ poll_interval }}" style="width: 90px;">
+                <span class="muted">seconds (min 15)</span>
+                <button type="submit" class="btn ghost small">Update</button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Registration</td>
+            <td>
+              {% if registration_open %}
+                <span class="badge open">Open</span>
+              {% else %}
+                <span class="badge cancelled">Closed</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('admin_registration') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="{{ 'close' if registration_open else 'open' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Close' if registration_open else 'Open' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Account approval</td>
+            <td>
+              {% if approval_required %}
+                <span class="badge checking">Required</span>
+              {% else %}
+                <span class="badge cancelled">Off</span>
+              {% endif %}
+              {% if pending_users %}
+                <span class="muted">{{ pending_users | length }} waiting</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('admin_approval_setting') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="{{ 'disable' if approval_required else 'enable' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Turn off' if approval_required else 'Require approval' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Database size</td>
+            <td colspan="2" class="mono">{{ db_size_kb }} KB
+              <span class="muted">(events kept 7 days, stats 8 days)</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    </div>
+  </div>
+
+  <div class="tile panel" data-panel="admin-approvals">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon gold">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Account approvals</h2>
+            <p class="panel-sub">Queue, invites, and approval settings</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if approval_required %}
+        <span class="badge checking">On</span>
+        {% else %}
+        <span class="badge cancelled">Off</span>
+        {% endif %}
+        {% if pending_users %}
+        <span class="badge pending">{{ pending_users | length }} waiting</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+
+    <div class="approval-toggle">
+      <div class="approval-toggle-copy">
+        <strong>Require approval for new accounts</strong>
+        {% if approval_required %}
+        <span class="badge checking">Required</span>
+        {% else %}
+        <span class="badge open">Auto-approve</span>
+        {% endif %}
+        {% if pending_users %}
+        <span class="muted">{{ pending_users | length }} waiting</span>
+        {% endif %}
+      </div>
+      <form method="post" action="{{ url_for('admin_approval_setting') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="{{ 'disable' if approval_required else 'enable' }}">
+        <button type="submit" class="btn {% if approval_required %}ghost{% else %}gold{% endif %} small">
+          {{ 'Turn off approval' if approval_required else 'Turn on approval' }}
+        </button>
+      </form>
+    </div>
+
+    <div class="invite-box">
+      <form method="post" action="{{ url_for('admin_invites') }}" class="invite-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="send">
+        <div class="form-row" style="margin: 0; flex: 1; min-width: 220px;">
+          <label for="invite_email">Invite by email</label>
+          <input id="invite_email" name="email" type="email"
+                 placeholder="friend@usc.edu">
+          <div class="form-hint">
+            They get a one-time sign-up link and skip approval, even while
+            it's required.
+          </div>
+        </div>
+        <button type="submit" class="btn gold small">Send invite</button>
+      </form>
+      {% if open_invites %}
+      <ul class="invite-list">
+        {% for inv in open_invites %}
+        <li class="invite-row">
+          <span class="invite-email">{{ inv.email }}</span>
+          <span class="muted">
+            invited by {{ inv.invited_by }} &middot; expires
+            {{ inv.expires_at[:10] }}
+          </span>
+          <form method="post" action="{{ url_for('admin_invites') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="revoke">
+            <input type="hidden" name="invite_id" value="{{ inv.id }}">
+            <button type="submit" class="btn ghost small">Revoke</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    {% if pending_users %}
+    <div class="approval-list">
+      {% for u in pending_users %}
+      <article class="approval-card">
+        <div class="approval-card-top">
+          <div class="approval-identity">
+            <h3>{{ u.username }}</h3>
+            <div class="approval-meta">
+              {% if u.approval_status == 'info_requested' %}
+              <span class="badge checking">Needs info</span>
+              {% else %}
+              <span class="badge pending">Pending</span>
+              {% endif %}
+              {% if u.alert_email %}
+              <span>{{ u.alert_email }}</span>
+              {% if u.email_verified %}
+              <span class="badge open">verified</span>
+              {% else %}
+              <span class="badge checking">unverified</span>
+              {% endif %}
+              {% else %}
+              <span>No email on file</span>
+              {% endif %}
+              <span class="sep" aria-hidden="true">&middot;</span>
+              <span>Joined {{ u.created_at[:10] }}</span>
+            </div>
+          </div>
+          <div class="approval-actions">
+            <form method="post" action="{{ url_for('admin_user_approval', user_id=u.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="approve">
+              <button type="submit" class="btn small">Accept</button>
+            </form>
+            <form method="post" action="{{ url_for('admin_user_approval', user_id=u.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="reject">
+              <button type="submit" class="btn danger-ghost small"
+                      onclick="return confirm('Reject {{ u.username }}? They will not be able to sign in.');">
+                Reject
+              </button>
+            </form>
+            <button type="button" class="btn ghost small"
+                    data-approval-toggle="request-{{ u.id }}"
+                    aria-expanded="false"
+                    aria-controls="request-{{ u.id }}">
+              Request info
+            </button>
+          </div>
+        </div>
+
+        <form method="post" action="{{ url_for('admin_user_approval', user_id=u.id) }}"
+              id="request-{{ u.id }}" class="approval-request" hidden>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="request-info">
+          <div class="form-row">
+            <label for="note-{{ u.id }}">What do you need from {{ u.username }}?</label>
+            <textarea id="note-{{ u.id }}" name="note" rows="3"
+                      placeholder="Ask for a USC email, student ID, or anything else you need before approving."></textarea>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn ghost small"
+                    data-approval-toggle="request-{{ u.id }}">Cancel</button>
+            <button type="submit" class="btn small">Email request</button>
+          </div>
+        </form>
+      </article>
+      {% endfor %}
+    </div>
+    {% elif approval_required %}
+    <p class="approval-empty">No accounts waiting for review.</p>
+    {% else %}
+    <p class="approval-empty">
+      Turn on approval above to queue new sign-ups here for Accept, Reject, or
+      a follow-up email.
+    </p>
+    {% endif %}
+    </div>
+  </div>
+
+  <div class="tile panel" data-panel="admin-smtp">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon warn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2"/>
+              <path d="m22 7-10 6L2 7"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Outgoing email (SMTP)</h2>
+            <p class="panel-sub">Sender settings for alerts and verification codes</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if smtp.password_set or smtp.host %}
+        <span class="badge open">Configured</span>
+        {% else %}
+        <span class="badge cancelled">Not set</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+    <p class="muted" style="margin-top: 0;">
+      Configure once so users can get alerts by email without installing an app.
+      The password is saved on the server only &mdash; it is never shown again in
+      this form after you save.
+    </p>
+    <form method="post" action="{{ url_for('admin_smtp') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-grid">
+        <div class="form-row" style="margin: 0;">
+          <label for="smtp_host">SMTP host</label>
+          <input id="smtp_host" name="smtp_host" value="{{ smtp.host }}"
+                 placeholder="smtp.gmail.com" required>
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <label for="smtp_port">Port</label>
+          <input id="smtp_port" name="smtp_port" type="number" min="1" max="65535"
+                 value="{{ smtp.port }}">
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <label for="smtp_user">Username</label>
+          <input id="smtp_user" name="smtp_user" value="{{ smtp.user }}"
+                 placeholder="yourname@gmail.com" autocomplete="off" required>
+        </div>
+        <div class="form-row" style="margin: 0;">
+          <label for="smtp_from">From address</label>
+          <input id="smtp_from" name="smtp_from" value="{{ smtp.from_addr }}"
+                 placeholder="Same as username is fine">
+        </div>
+      </div>
+      <div class="form-row" style="margin-top: 0.9rem;">
+        <label for="smtp_password">App password</label>
+        <input type="password" id="smtp_password" name="smtp_password"
+               autocomplete="new-password" placeholder="{% if smtp.password_set %}Leave blank to keep current password{% else %}Gmail app password{% endif %}">
+        <div class="form-hint">
+          {% if smtp.password_set %}
+          <span class="badge open">Password saved on server</span>
+          {% else %}
+          Not set yet. For Gmail, use an
+          <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">app password</a>,
+          not your regular Google password.
+          {% endif %}
+        </div>
+      </div>
+      <button type="submit" class="btn">Save SMTP settings</button>
+    </form>
+    <form method="post" action="{{ url_for('admin_smtp') }}"
+          style="margin-top: 0.9rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="test">
+      <div class="form-row" style="margin: 0; flex: 1; min-width: 200px;">
+        <label for="test_email">Send test email to</label>
+        <input id="test_email" name="test_email" type="email"
+               placeholder="your inbox address">
+      </div>
+      <button type="submit" class="btn ghost">Send test email</button>
+    </form>
+    </div>
+  </div>
+
+  <div class="tile panel is-open" data-panel="admin-recent">
+    <button type="button" class="panel-toggle" aria-expanded="true">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon neutral">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 6h13"/>
+              <path d="M8 12h13"/>
+              <path d="M8 18h13"/>
+              <path d="M3 6h.01"/>
+              <path d="M3 12h.01"/>
+              <path d="M3 18h.01"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Recent activity</h2>
+            <p class="panel-sub">Latest events from the past week</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta"></span>
+    </button>
+    <div class="panel-body">
+    {% if recent_events %}
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          {% for e in recent_events %}
+          <tr>
+            <td class="muted mono" style="white-space: nowrap;">{{ reltime(e.created_at) }}</td>
+            <td>
+              <span class="badge {% if e.level == 'error' %}full{% elif e.level == 'warning' %}checking{% else %}cancelled{% endif %}">{{ e.category }}</span>
+            </td>
+            <td>
+              {% if e.username %}<strong>{{ e.username }}</strong> &middot; {% endif %}
+              {{ e.message }}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-bottom: 0;"><a href="{{ url_for('admin_logs') }}">See all logs from the past week &rarr;</a></p>
+    {% else %}
+    <p class="muted" style="margin: 0;">No activity recorded yet.</p>
+    {% endif %}
+    </div>
+  </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('[data-approval-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-approval-toggle');
+    const panel = document.getElementById(id);
+    if (!panel) return;
+    const opening = panel.hasAttribute('hidden');
+    panel.hidden = !opening;
+    document.querySelectorAll(`[aria-controls="${id}"]`).forEach((el) => {
+      el.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    });
+    if (opening) {
+      const field = panel.querySelector('textarea');
+      if (field) field.focus();
+    }
+  });
+});
+</script>
+{% endblock %}

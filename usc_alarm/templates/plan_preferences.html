@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Add planning preferences — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="plan-flow">
+  <nav class="planner-stepper" aria-label="Plan setup progress">
+    <a class="planner-step is-complete" href="{{ url_for('plan_goal') }}"><b>1</b><span>Goal</span></a>
+    <span class="planner-step is-current"><b>2</b><span>Workload</span></span>
+    <span class="planner-step"><b>3</b><span>Review</span></span>
+  </nav>
+
+  <form class="tile plan-flow-card" method="post" action="{{ url_for('plan_preferences') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <p class="tile-kicker">Step 2 of 3</p>
+    <h1 class="plan-flow-title">What does a realistic semester look like?</h1>
+    <p class="muted plan-flow-intro">Start with workload. The optional details are there when they matter.</p>
+
+    <div class="plan-form-grid">
+      <div class="form-row">
+        <label for="min-units">Minimum units in fall or spring</label>
+        <input id="min-units" name="min_units" type="number" min="0" max="24" value="{{ profile.min_units }}" required>
+        <p class="form-hint">Use 0 if a leave term is possible.</p>
+      </div>
+      <div class="form-row">
+        <label for="max-units">Maximum units in fall or spring</label>
+        <input id="max-units" name="max_units" type="number" min="4" max="24" value="{{ profile.max_units }}" required>
+        <p class="form-hint">CoursePilot will never plan above this limit.</p>
+      </div>
+    </div>
+
+    <fieldset class="plan-fieldset">
+      <legend>Include summer courses?</legend>
+      <div class="plan-choice-grid compact-choices">
+        {% for value, label, note in summer_options %}
+        <label class="planner-choice">
+          <input type="radio" name="summer_preference" value="{{ value }}"
+                 {% if profile.summer_preference == value %}checked{% endif %}>
+          <span class="planner-choice-body"><strong>{{ label }}</strong><small>{{ note }}</small></span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <div class="plan-form-grid">
+      <div class="form-row">
+        <label for="unavailable-terms">Study abroad, leave, or especially busy terms</label>
+        <input id="unavailable-terms" name="unavailable_terms" value="{{ preferences.unavailable_terms or '' }}" placeholder="Example: Fall 2027, Spring 2028">
+        <p class="form-hint">Separate terms with commas. CoursePilot will keep them empty.</p>
+      </div>
+      <div class="form-row">
+        <label for="intended-courses">Courses you already intend to take</label>
+        <input id="intended-courses" name="intended_courses" value="{{ preferences.intended_courses or '' }}" placeholder="Example: ECON 351, WRIT 340">
+        <p class="form-hint">These remain assumptions until USC publishes the term.</p>
+      </div>
+    </div>
+
+    <details class="plan-more-preferences">
+      <summary>More preferences</summary>
+      <div class="plan-more-body">
+        <fieldset class="plan-fieldset">
+          <legend>Class-time preferences</legend>
+          <div class="preference-checks">
+            <label><input type="checkbox" name="avoid_early" value="1" {% if preferences.avoid_early %}checked{% endif %}> Avoid early classes</label>
+            <label><input type="checkbox" name="avoid_evening" value="1" {% if preferences.avoid_evening %}checked{% endif %}> Avoid evening classes</label>
+            <label><input type="checkbox" name="avoid_friday" value="1" {% if preferences.avoid_friday %}checked{% endif %}> Avoid Friday classes</label>
+          </div>
+        </fieldset>
+        <p class="form-hint"><strong>Used only for published sections.</strong> Class-time preferences reorder real USC section results. They never predict who will teach an unpublished term.</p>
+      </div>
+    </details>
+
+    <div class="plan-flow-actions">
+      <a class="btn ghost" href="{{ url_for('plan_goal') }}">Back</a>
+      <button class="btn" type="submit">Continue to review</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

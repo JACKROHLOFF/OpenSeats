@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Confirm your starting point — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="plan-flow">
+  <section class="tile plan-flow-card" aria-labelledby="start-title">
+    <p class="tile-kicker">USC record</p>
+    <h1 class="plan-flow-title" id="start-title">Is this still where you are?</h1>
+    <p class="muted plan-flow-intro">Only the details that change your plan are shown here.</p>
+
+    <dl class="plan-fact-grid">
+      <div><dt>Degree</dt><dd>{{ summary.degree | title if summary.degree else 'Not found in your STARS report' }}</dd></div>
+      <div><dt>Major</dt><dd>{{ summary.major or 'Not found in your STARS report' }}</dd></div>
+      <div><dt>Minor</dt><dd>{{ summary.minor or 'None listed' }}</dd></div>
+      <div><dt>Catalogue year</dt><dd>{{ summary.catalog_year_label or report.catalog_year or 'Catalogue year missing' }}</dd></div>
+      <div><dt>Units earned</dt><dd>{{ summary.units.earned | round(1) if summary.units and summary.units.earned is defined else '—' }}</dd></div>
+      <div><dt>Still needed</dt><dd>{{ summary.units.needs | round(1) if summary.units and summary.units.needs is defined else '—' }}</dd></div>
+      <div><dt>Outstanding requirements</dt><dd>{{ summary.counts.outstanding if summary.counts and summary.counts.outstanding is defined else '—' }}</dd></div>
+    </dl>
+
+    {% if in_progress_courses %}
+    <div class="plan-subsection">
+      <h2>Courses in progress</h2>
+      <div class="constraint-chips">
+        {% for course in in_progress_courses %}
+        <span class="constraint-chip"><strong>{{ course.code }}</strong>{{ course.units }} units</span>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="confidence-note compact">
+      <strong>Imported {{ reltime(report.uploaded_at) }}</strong>
+      <span>If you changed courses or programs since then, update the report before continuing.</span>
+    </div>
+
+    <div class="plan-flow-actions">
+      <a class="btn ghost" href="{{ url_for('plan_home') }}">Review my STARS report</a>
+      <a class="btn" href="{{ url_for('plan_goal') }}">Looks right — continue</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

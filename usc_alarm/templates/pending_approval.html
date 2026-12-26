@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Awaiting approval — CoursePilot{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-hero">
+    <span class="mark">USC</span>
+    <div class="name">
+      {% if user.approval_status == 'info_requested' %}
+      More information needed
+      {% else %}
+      Awaiting approval
+      {% endif %}
+    </div>
+    <div class="sub">Signed in as {{ user.username }}</div>
+  </div>
+  <div class="card">
+    {% if user.approval_status == 'info_requested' %}
+    <p style="margin-top: 0;">
+      An admin asked for more details before approving your account.
+      Check your inbox
+      {% if user.alert_email %}
+      at <strong>{{ user.alert_email }}</strong>
+      {% endif %}
+      for their message, reply there, then wait for them to finish review.
+    </p>
+    {% else %}
+    <p style="margin-top: 0;">
+      Your account is ready, but an admin still needs to approve it before you
+      can watch sections or change settings.
+      {% if user.alert_email %}
+      We'll email <strong>{{ user.alert_email }}</strong> when that happens.
+      {% endif %}
+    </p>
+    {% endif %}
+    <p class="muted" style="margin-bottom: 1rem;">
+      You can sign out and come back later — approval status is checked each
+      time you sign in.
+    </p>
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn ghost" style="width: 100%;">Sign out</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

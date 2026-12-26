@@ -1,0 +1,154 @@
+{# The imported STARS report on My plan. plan_home.html drives the filters. #}
+{% macro upload(label, cls='btn small') %}
+<form method="post" action="{{ url_for('degree_stars') }}" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label class="{{ cls }} degree-file-button">{{ label }}
+    <input type="file" name="stars_pdf" accept="application/pdf,.pdf" required onchange="this.form.submit()">
+  </label>
+  <noscript><button class="btn small">Upload</button></noscript>
+</form>
+{% endmacro %}
+
+<section class="tile s12" id="degree-report">
+  <h2>Explore your report</h2>
+  {% if draft %}
+  <p class="muted">You have an import waiting. <a href="{{ url_for('degree_confirm') }}">Review it</a>.</p>
+  {% endif %}
+
+  {% if not report %}
+  <p class="muted">Upload your STARS report (PDF) to see what is done and what is left.</p>
+  {{ upload('Choose PDF', 'btn') }}
+  {% else %}
+  <p class="muted degree-program-meta">
+    {{ summary.major or summary.degree or 'USC degree' }}{% if summary.minor %}, minor in {{ summary.minor }}{% endif %}
+  </p>
+  {% if report.data.overrides %}<p class="muted">Includes overrides you entered by hand.</p>{% endif %}
+  {% if summary.unit_percent is not none %}
+  <div class="meter"><span style="width: {{ summary.unit_percent }}%"></span></div>
+  {% endif %}
+  <details class="degree-report-menu">
+    <summary>Report details</summary>
+    <div class="degree-report-menu-body">
+      <div class="degree-report-facts">
+        {% if report.filename %}<span><strong>File</strong>{{ report.filename }}</span>{% endif %}
+        {% if summary.catalog_year_label %}<span><strong>Catalogue</strong>{{ summary.catalog_year_label }}</span>{% endif %}
+        {% if summary.units.earned is not none and summary.units.earned is defined %}<span><strong>Units earned</strong>{{ summary.units.earned }}</span>{% endif %}
+        {% if summary.units.needs is not none and summary.units.needs is defined %}<span><strong>Units needed</strong>{{ summary.units.needs }}</span>{% endif %}
+      </div>
+      <div class="btn-row degree-report-actions">
+        <a class="btn ghost small" href="{{ url_for('degree_edit') }}">Edit report</a>
+        {{ upload('Replace PDF', 'btn ghost small') }}
+        <form method="post" action="{{ url_for('degree_stars_clear') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn ghost small">Remove report</button>
+        </form>
+      </div>
+    </div>
+  </details>
+  {% endif %}
+</section>
+
+{% if report %}
+<section class="tile s12" id="catalogue-verification">
+  <div class="degree-requirements-head">
+    <h2>Catalogue source check</h2>
+    {% if catalogue_status == 'verified' %}<span class="badge expanded">Verified</span>
+    {% elif catalogue_status == 'review' %}<span class="badge checking">Needs review</span>
+    {% else %}<span class="badge basic">Not checked</span>{% endif %}
+  </div>
+  {% if not catalogue_context.exact_match and catalogue_context.requested_label %}
+  <p class="muted">USC Catalogue {{ catalogue_context.requested_label }} is not available. Showing {{ catalogue_context.browse_label }} for browsing only.</p>
+  {% endif %}
+  <div class="degree-catalogue-targets">
+    {% for target in targets %}
+    <div class="degree-catalogue-target">
+      <div>
+        <strong>{{ target.matched_title or target.label }}</strong>
+        <span class="muted">{{ target.kind|capitalize }}</span>
+        {% if target.search_url %}<a href="{{ target.search_url }}" target="_blank" rel="noopener">Open program</a>{% endif %}
+      </div>
+      <form method="post" action="{{ url_for('degree_catalogue') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="keyword" value="{{ target.keyword }}">
+        <input type="hidden" name="kind" value="{{ target.kind }}">
+        <input type="hidden" name="section_index" value="{{ target.index }}">
+        <button class="btn ghost small"{% if not catalogue_context.exact_match %} disabled title="The exact STARS catalogue year is unavailable"{% endif %}>Recheck source</button>
+      </form>
+    </div>
+    {% set check = target.check %}
+    {% if check and (check.error or check.comparison) %}
+    <div class="degree-crosscheck-result">
+      {% if check.error %}<p class="muted">{{ check.error }}</p>{% endif %}
+      {% for item in check.candidates or [] %}
+      <p class="muted">{{ item.title }}</p>
+      {% endfor %}
+      {% if check.comparison %}
+      <div class="degree-result-grid">
+        <div><strong>{{ check.comparison.matched|length }}</strong><span>options found in the catalogue</span></div>
+        <div><strong>{{ check.comparison.missing|length }}</strong><span>options not found</span>
+          {% if check.comparison.missing %}<div class="degree-option-list">{% for code in check.comparison.missing %}<span class="badge basic">{{ code }}</span>{% endfor %}</div>{% endif %}
+        </div>
+      </div>
+      {% for warning in check.comparison.warnings or [] %}<p class="muted">{{ warning }}</p>{% endfor %}
+      {% endif %}
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+</section>
+
+{% set sections = report.data.sections or [] %}
+{% set names = {'OK': 'Satisfied', 'NO': 'Outstanding', 'IP': 'In progress'} %}
+{% set ns = namespace(ok=0, no=0, ip=0) %}
+{% for s in sections %}
+  {% if s.status == 'OK' %}{% set ns.ok = ns.ok + 1 %}{% elif s.status == 'NO' %}{% set ns.no = ns.no + 1 %}{% elif s.status == 'IP' %}{% set ns.ip = ns.ip + 1 %}{% endif %}
+{% endfor %}
+<section class="tile s12" id="requirements">
+  <div class="degree-requirements-head">
+    <h2>Requirements</h2>
+    <div class="degree-view-actions">
+      <button type="button" class="btn ghost small" data-requirement-action="expand">Expand all</button>
+      <button type="button" class="btn ghost small" data-requirement-action="collapse">Collapse all</button>
+    </div>
+  </div>
+  <div class="degree-filter-bar">
+    {% for value, label, count in [('attention', 'Needs attention', ns.no + ns.ip), ('NO', 'Outstanding', ns.no), ('IP', 'In progress', ns.ip), ('OK', 'Satisfied', ns.ok), ('all', 'All', sections|length)] %}
+    <button type="button" class="degree-filter" data-requirement-filter="{{ value }}" aria-pressed="false">{{ label }} <span>{{ count }}</span></button>
+    {% endfor %}
+  </div>
+  <p class="muted degree-filter-summary" aria-live="polite"></p>
+  <div class="degree-requirement-list">
+    {% for group, title in [('major', 'Major'), ('minor', 'Minor'), ('ge', 'General education'), (none, 'Other requirements')] %}
+    {% set rows = [] %}
+    {% for s in sections %}{% if s.kind == group or (group is none and s.kind not in ('major', 'minor', 'ge')) %}{% set _ = rows.append(s) %}{% endif %}{% endfor %}
+    {% if rows %}
+    <div class="degree-category" data-degree-category="{{ group or 'other' }}">
+      <h3 class="degree-category-title">{{ title }}</h3>
+      <div class="degree-category-list">
+        {% for s in rows %}
+        <article class="tile panel degree-requirement" data-requirement-status="{{ s.status or '' }}">
+          <button type="button" class="panel-toggle" aria-expanded="false">
+            <span class="panel-toggle-main"><span class="panel-toggle-copy"><strong>{{ s.title }}</strong>
+              {% if s.needs %}<span class="panel-sub">Needs {{ s.needs }}</span>{% endif %}</span></span>
+            <span class="panel-toggle-meta"><span class="badge {{ {'OK': 'open', 'NO': 'full', 'IP': 'checking'}.get(s.status, 'basic') }}">{{ names.get(s.status, 'Info') }}</span></span>
+          </button>
+          <div class="panel-body">
+            {% for sub in s.subrequirements or [] %}
+            <p><strong>{{ sub.title }}</strong> <span class="muted">{{ 'Satisfied' if sub.met else ('In progress' if sub.in_progress else 'Needs ' ~ (sub.needs or 'review')) }}</span></p>
+            {% if not sub.met and sub.select_from %}<p class="muted">Choose from {{ sub.select_from|join(', ') }}</p>{% endif %}
+            {% endfor %}
+            {% if not s.subrequirements and s.select_from %}<p class="muted">Choose from {{ s.select_from|join(', ') }}</p>{% endif %}
+            {% for c in s.courses or [] %}
+            <p>{{ c.code }} {{ c.name }} <span class="muted">{{ c.term_label }}, {{ 'in progress' if c.in_progress else c.grade }}</span></p>
+            {% endfor %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <p class="degree-filter-empty" hidden></p>
+</section>
+{% endif %}

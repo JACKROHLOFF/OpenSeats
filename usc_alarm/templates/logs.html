@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Logs — CoursePilot{% endblock %}
+{% block content %}
+<div class="bento">
+  <div class="tile cardinal s4" style="padding-top: 0.95rem; padding-bottom: 0.95rem;">
+    <p class="tile-kicker" style="margin-bottom: 0.1rem;">Admin</p>
+    <h1 class="hero-title" style="font-size: 1.3rem;">Logs</h1>
+    <p class="hero-sub muted">{{ total }} event{{ 's' if total != 1 }} in the past 7 days</p>
+  </div>
+  <div class="tile s8">
+    <form method="get" class="filter-bar">
+      <div class="form-row">
+        <label for="level">Level</label>
+        <select id="level" name="level" onchange="this.form.submit()">
+          <option value="">All levels</option>
+          {% for opt in ['info', 'warning', 'error'] %}
+          <option value="{{ opt }}" {% if level == opt %}selected{% endif %}>{{ opt | capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="category">Category</label>
+        <select id="category" name="category" onchange="this.form.submit()">
+          <option value="">All categories</option>
+          {% for opt in ['auth', 'watch', 'alert', 'poll', 'admin', 'root', 'system'] %}
+          <option value="{{ opt }}" {% if category == opt %}selected{% endif %}>{{ opt | capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="q">Search</label>
+        <input id="q" name="q" value="{{ query }}" placeholder="course, user, message&hellip;">
+      </div>
+      <div class="form-row">
+        <button type="submit" class="btn ghost">Filter</button>
+      </div>
+      {% if level or category or query %}
+      <div class="form-row">
+        <a class="btn ghost" href="{{ url_for('admin_logs') }}">Clear</a>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+
+  <div class="tile s12">
+    {% if events %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time (UTC)</th>
+            <th>Level</th>
+            <th>Category</th>
+            <th>User</th>
+            <th>Message</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in events %}
+          <tr>
+            <td class="mono muted" style="white-space: nowrap;">
+              {{ e.created_at[:19] | replace('T', ' ') }}
+            </td>
+            <td>
+              <span class="badge {% if e.level == 'error' %}full{% elif e.level == 'warning' %}checking{% else %}open{% endif %}">
+                {{ e.level }}
+              </span>
+            </td>
+            <td>{{ e.category }}</td>
+            <td>{{ e.username or '—' }}</td>
+            <td>{{ e.message }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="margin: 0;">No events match these filters.</p>
+    {% endif %}
+  </div>
+
+  {% if pages > 1 %}
+  <div class="tile plain s12">
+    <div class="pagination">
+      {% if page > 1 %}
+      <a class="btn ghost small" href="{{ url_for('admin_logs', page=page-1, level=level or None, category=category or None, q=query or None) }}">&larr; Newer</a>
+      {% endif %}
+      <span class="muted">Page {{ page }} of {{ pages }}</span>
+      {% if page < pages %}
+      <a class="btn ghost small" href="{{ url_for('admin_logs', page=page+1, level=level or None, category=category or None, q=query or None) }}">Older &rarr;</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

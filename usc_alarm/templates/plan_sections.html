@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Choose {{ term_label }} sections — CoursePilot{% endblock %}
+
+{% block content %}
+<div class="bento plan-sections-page">
+  <section class="tile cardinal s8 plan-sections-hero">
+    <p class="tile-kicker">Published-section planning</p>
+    <h1 class="hero-title">Build your {{ term_label }} watch list.</h1>
+    <p class="hero-sub muted">
+      These are real sections currently returned by USC for the
+      <strong>{{ scenario_label }}</strong> plan. CoursePilot keeps every row
+      visible, with instructor ratings from Rate My Professors.
+    </p>
+    <div class="btn-row">
+      <a class="btn cardinal-ghost" href="{{ url_for('plan_result', scenario_id=plan.id, scenario=scenario_key) }}#term-{{ term_code }}">Back to plan</a>
+      <a class="btn cardinal-ghost" href="{{ url_for('lookup') }}">Find another class</a>
+    </div>
+  </section>
+
+  <aside class="tile gold s4 plan-sections-capacity" aria-label="Section watch capacity">
+    <p class="tile-kicker">Seat alarms</p>
+    <div class="plan-stat-pair"><strong>{{ current_watch_count }}</strong><span>watched now</span></div>
+    <div class="plan-stat-pair"><strong>{{ watch_limit if watch_limit is not none else '∞' }}</strong><span>account limit</span></div>
+    <p>This creates CoursePilot seat watches. It does not register you at USC.</p>
+  </aside>
+
+  {% if plan.stale_at %}
+  <div class="notice warn s12">
+    <div><strong>This plan is stale.</strong> You can inspect published sections, but rebuild the plan before adding a term-wide watch list.</div>
+    <a class="btn small" href="{{ url_for('plan_goal') }}">Rebuild plan</a>
+  </div>
+  {% endif %}
+
+  {% if page_error %}
+  <div class="notice error s12"><div><strong>Sections are not available here yet.</strong> {{ page_error }}</div></div>
+  {% endif %}
+
+  {% if omitted_course_count %}
+  <div class="notice warn s12"><div><strong>Large term:</strong> {{ omitted_course_count }} additional planned course{{ 's were' if omitted_course_count != 1 else ' was' }} omitted from this bounded live comparison.</div></div>
+  {% endif %}
+
+  <form class="tile s12 plan-sections-form" method="post" action="{{ url_for('plan_sections_watch', scenario_id=plan.id, term_code=term_code) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="scenario" value="{{ scenario_key }}">
+
+    <div class="plan-section-heading">
+      <div>
+        <p class="tile-kicker">One term, one check</p>
+        <h2>Select the sections you want to monitor</h2>
+        <p class="muted">Choose the lecture, discussion, lab, or other components you intend to combine. Conflicts are checked only across your submitted selection.</p>
+      </div>
+    </div>
+
+    <div class="published-course-stack">
+      {% for group in groups %}
+      <section class="published-course" aria-labelledby="course-{{ loop.index }}-title">
+        <header class="published-course-head">
+          <div>
+            <p class="tile-kicker">Planned course</p>
+            <h3 id="course-{{ loop.index }}-title">{{ group.course_code }}{% if group.course_name %} · {{ group.course_name }}{% endif %}</h3>
+          </div>
+        </header>
+
+        {% if group.error %}
+        <div class="published-course-error">{{ group.error }}</div>
+        {% elif group.rows %}
+        <div class="published-section-list">
+          {% for row in group.rows %}
+          <article class="published-section-row {{ 'is-cancelled' if row.section.is_cancelled else '' }}">
+            <label class="published-section-choice">
+              <input
+                type="checkbox"
+                name="selection"
+                value="{{ row.token }}"
+                {% if row.watched or row.section.is_cancelled %}disabled{% endif %}
+              >
+              <span class="published-section-id">{{ row.section.section_id }}</span>
+            </label>
+
+            <div class="published-section-main">
+              <div class="published-section-titleline">
+                <strong>{{ row.section.section_type or 'Section' }}</strong>
+                {% if row.best_fit %}<span class="source-badge assumption">Top preference match</span>{% endif %}
+                {% if row.watched %}<span class="badge open">Watching</span>{% endif %}
+                {% if row.section.is_cancelled %}<span class="badge cancelled">Cancelled</span>{% endif %}
+                {% if row.section.has_d_clearance %}<span class="badge checking">D-clearance</span>{% endif %}
+              </div>
+              <p class="published-section-schedule">{{ row.section.schedule_text or 'TBA' }}</p>
+              <div class="published-instructors">
+                {% if row.instructors %}
+                  {% for instructor in row.instructors %}
+                  <span class="published-instructor">
+                    <span>{{ instructor.name }}</span>
+                    <a href="{{ instructor.url }}" target="_blank" rel="noopener noreferrer"
+                       {% if instructor.needs_lookup %}data-rmp-instructor="{{ instructor.name }}"{% endif %}>
+                      {{- 'RMP ' ~ instructor.rating_label ~ ' ↗' if instructor.rating_label else 'RMP ↗' -}}
+                    </a>
+                  </span>
+                  {% endfor %}
+                {% else %}
+                  <span class="muted">Instructor TBA</span>
+                {% endif %}
+              </div>
+              {% if row.reasons %}
+              <div class="section-preference-reasons">
+                {% for reason in row.reasons %}<span class="section-reason {{ 'caution' if 'avoid' in reason|lower or 'requires' in reason|lower or 'no seats' in reason|lower or 'cancelled' in reason|lower else 'good' }}">{{ reason }}</span>{% endfor %}
+              </div>
+              {% endif %}
+            </div>
+
+            <div class="published-section-seats">
+              <strong>{{ row.section.seats_available }}</strong>
+              <span>seat{{ 's' if row.section.seats_available != 1 }} open</span>
+              <small>{{ row.section.registered_seats }}/{{ row.section.total_seats }} filled</small>
+              {% if row.section.link_code %}<small>USC link {{ row.section.link_code }}</small>{% endif %}
+            </div>
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="published-course-error">USC returned no published sections.</div>
+        {% endif %}
+      </section>
+      {% endfor %}
+    </div>
+
+    {% if term_is_published and groups %}
+    <div class="plan-sections-confirmation">
+      <label class="check-row">
+        <input type="checkbox" name="accept_unknown" value="1">
+        <span>I understand that TBA or structurally unknown meetings cannot be fully checked for time conflicts.</span>
+      </label>
+      <p class="form-hint">
+        USC link codes and component types are shown, but CoursePilot does not
+        infer which lecture, discussion, or lab combinations USC requires.
+        Verify the complete linked set before registration.
+      </p>
+      <button class="btn" type="submit" {% if plan.stale_at %}disabled{% endif %}>Add selected seat watches</button>
+    </div>
+    {% endif %}
+  </form>
+
+  <aside class="tile goldsoft s12 confidence-note">
+    <strong>Professor scores are private snapshots, not live CoursePilot data.</strong>
+    <span>If you save an RMP score, CoursePilot displays your saved number as a link to the profile. It does not scrape ratings or reviews. Published USC data can change, so the server rechecks every selected section before saving.</span>
+  </aside>
+</div>
+{% endblock %}

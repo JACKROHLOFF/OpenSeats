@@ -1,0 +1,1803 @@
+{% extends "base.html" %}
+{% block title %}Root — CoursePilot{% endblock %}
+{% block content %}
+{% set root_disk = host.disks[0] if host.disks else none %}
+<div class="bento">
+  <div class="tile cardinal s12 root-hero">
+    <div>
+      <p class="tile-kicker">Root Admin</p>
+      <h1 class="hero-title" style="font-size: 1.3rem;">Server controls</h1>
+    </div>
+    <ul class="root-status" aria-label="Status at a glance">
+      <li><a href="#alerts"><span>Seat alerts</span>
+        <strong>{% if poller_paused %}Paused{% elif poller_running %}Running{% else %}Stopped{% endif %}</strong></a></li>
+      <li><a href="#alerts"><span>Site</span>
+        <strong>{% if maintenance_mode %}Maintenance on{% elif registration_open %}Sign-ups open{% else %}Sign-ups closed{% endif %}</strong></a></li>
+      <li><a href="#app-update"><span>CoursePilot</span>
+        <strong>v{{ app_version }}{% if staged %} · update staged{% endif %}</strong></a></li>
+      <li><a href="#memory"><span>Server</span>
+        <strong>RAM {% if mem.percent_used is not none %}{{ mem.percent_used | round(0) | int }}%{% else %}—{% endif %}
+          · Disk {% if root_disk and root_disk.percent_used is not none %}{{ root_disk.percent_used | round(0) | int }}%{% else %}—{% endif %}</strong></a></li>
+      <li><a href="#accounts"><span>Accounts</span>
+        <strong>{{ user_count }} · {{ watch_counts.active }} watches</strong></a></li>
+    </ul>
+  </div>
+
+  {% set attention = [] %}
+  {% if maintenance_mode %}{% set _ = attention.append(("Maintenance mode is on, so only you can use the site.", "alerts")) %}{% endif %}
+  {% if poller_paused %}{% set _ = attention.append(("Seat alerts are paused.", "alerts")) %}
+  {% elif not poller_running %}{% set _ = attention.append(("The seat alert monitor isn't running.", "alerts")) %}{% endif %}
+  {% if staged %}{% set _ = attention.append(("An update package is uploaded but not installed yet.", "app-update")) %}
+  {% elif uploaded and uploaded.error %}{% set _ = attention.append(("The last uploaded package failed its checks.", "app-update")) %}{% endif %}
+  {% if server.ready and server.reboot_needed is not none %}{% set _ = attention.append(("Ubuntu installed updates that need a reboot.", "server")) %}{% endif %}
+  {% if mem.percent_used is not none and mem.percent_used >= 90 %}{% set _ = attention.append(("Memory is almost full.", "memory")) %}{% endif %}
+  {% if root_disk and root_disk.percent_used is not none and root_disk.percent_used >= 90 %}{% set _ = attention.append(("The disk is almost full.", "memory")) %}{% endif %}
+  {% if attention %}
+  <section class="tile s12 root-attention" aria-labelledby="attention-title">
+    <p class="tile-kicker" id="attention-title">Needs attention</p>
+    <ul>
+      {% for text, target in attention %}
+      <li><span>{{ text }}</span> <a class="btn ghost small" href="#{{ target }}">Open</a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if audit.started_at %}
+  <section class="tile s12" id="audit" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem;">
+    <div>
+      <p class="tile-kicker">Performance audit</p>
+      <p style="margin: 0;">
+        {% if audit.running %}
+        Measuring for {{ audit.days_left }} more day{{ '' if audit.days_left == 1 else 's' }}.
+        {% else %}
+        Finished. Download the file to send for review.
+        {% endif %}
+        <span class="muted">Anonymous counts and timings only &middot; {{ audit.file_kb }} KB so far</span>
+      </p>
+    </div>
+    <div class="btn-row">
+      <a class="btn small" href="{{ url_for('audit_download') }}">Download audit file</a>
+      {% if audit.running %}
+      <form class="inline" method="post" action="{{ url_for('audit_stop') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn ghost small" type="submit">Stop early</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  <h2 class="root-group">Everyday</h2>
+  <div class="panel-stack">
+
+  <div class="tile panel" id="alerts" data-panel="root-watcher">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon success">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Seat alerts &amp; sign-ups</h2>
+            <p class="panel-sub">Pausing, polling, sign-ups, maintenance mode</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if maintenance_mode %}
+        <span class="badge checking">Maintenance</span>
+        {% elif poller_paused %}
+        <span class="badge paused">Paused</span>
+        {% elif poller_running %}
+        <span class="badge open">Running</span>
+        {% else %}
+        <span class="badge full">Stopped</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          <tr>
+            <td>Poller</td>
+            <td>
+              {% if poller_paused %}
+              <span class="badge paused">Paused</span>
+              {% elif poller_running %}
+              <span class="badge open">Running</span>
+              {% else %}
+              <span class="badge full">Stopped</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="poller">
+                <input type="hidden" name="subaction" value="{{ 'resume' if poller_paused else 'pause' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Resume' if poller_paused else 'Pause' }}
+                </button>
+              </form>
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="poller">
+                <input type="hidden" name="subaction" value="poll-now">
+                <button type="submit" class="btn ghost small">Poll now</button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Poll interval</td>
+            <td colspan="2">
+              <form method="post" action="{{ url_for('root_action') }}"
+                    style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="poller">
+                <input type="hidden" name="subaction" value="interval">
+                <input type="number" name="poll_interval_seconds" min="15" step="5"
+                       value="{{ poll_interval }}" style="width: 90px;">
+                <span class="muted">seconds</span>
+                <button type="submit" class="btn ghost small">Update</button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Registration</td>
+            <td>
+              {% if registration_open %}
+              <span class="badge open">Open</span>
+              {% else %}
+              <span class="badge cancelled">Closed</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="registration">
+                <input type="hidden" name="open" value="{{ '0' if registration_open else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Close' if registration_open else 'Open' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Account approval</td>
+            <td>
+              {% if approval_required %}
+              <span class="badge checking">Required</span>
+              {% else %}
+              <span class="badge cancelled">Off</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="approval">
+                <input type="hidden" name="required" value="{{ '0' if approval_required else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Turn off' if approval_required else 'Require' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <h3 class="root-sub">Maintenance mode</h3>
+    <p class="muted" style="margin-top: 0;">
+      Blocks everyone except Root Admin. Use while installing an update.
+    </p>
+    <form method="post" action="{{ url_for('root_action') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="maintenance">
+      <div class="form-row">
+        <label for="maint_message">Message shown to others</label>
+        <input id="maint_message" name="message" maxlength="280"
+               value="{{ maintenance_message }}"
+               placeholder="Briefly offline for an update…">
+      </div>
+      <div class="btn-row">
+        {% if maintenance_mode %}
+        <input type="hidden" name="enabled" value="0">
+        <button type="submit" class="btn gold small">Turn off</button>
+        {% else %}
+        <input type="hidden" name="enabled" value="1">
+        <button type="submit" class="btn small">Turn on</button>
+        {% endif %}
+      </div>
+    </form>
+
+    </div>
+  </div>
+
+  <div class="tile panel" id="accounts" data-panel="root-accounts-snap">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon gold">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Accounts</h2>
+            <p class="panel-sub">{{ user_count }} accounts · {{ watch_counts.active }} active watches</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        <span class="badge cancelled">{{ user_count }}</span>
+      </span>
+    </button>
+    <div class="panel-body">
+    <p class="muted" style="margin-top: 0;">
+      Open another account in a separate workspace so it never mixes with yours.
+    </p>
+    <div class="diag-grid">
+      <div class="diag-item">
+        <div class="diag-label">Accounts</div>
+        <div class="diag-value">{{ user_count }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Active watches</div>
+        <div class="diag-value">{{ watch_counts.active }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Paused</div>
+        <div class="diag-value">{{ watch_counts.paused }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Sections</div>
+        <div class="diag-value">{{ tracked_sections }}</div>
+      </div>
+    </div>
+
+    <div class="btn-row" style="margin-top: 0.85rem;">
+      <a class="btn small" href="{{ url_for('root_accounts') }}">Open account list</a>
+    </div>
+    </div>
+  </div>
+
+  <div class="tile panel{% if catalogue_import_result %} is-open{% endif %}" id="catalogue-import" data-panel="root-catalogue">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon cardinal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>USC catalogue imports</h2>
+            <p class="panel-sub">Programs, requirements and prerequisites for the planner</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        <span class="badge cancelled">{{ catalogue_import_status.searchable_programs }} programs</span>
+      </span>
+    </button>
+    <div class="panel-body">
+    <div class="catalogue-import-card">
+      <div class="catalogue-import-head">
+        <p class="panel-sub" style="margin-top: 0;">Upload a page saved in your browser. No SSH needed.</p>
+      <div class="catalogue-import-summary" aria-label="Imported USC reference data">
+        <span>
+          <strong>{{ catalogue_import_status.searchable_programs }}</strong>
+          <small>programs</small>
+        </span>
+        <span>
+          <strong>{{ catalogue_import_status.program_pages }}</strong>
+          <small>requirements</small>
+        </span>
+        <span>
+          <strong>{{ catalogue_import_status.course_pages }}</strong>
+          <small>prerequisites</small>
+          {% if catalogue_import_status.course_review %}
+          <em>{{ catalogue_import_status.course_review }} needs review</em>
+          {% endif %}
+        </span>
+      </div>
+      </div>
+      <div>
+    {% if catalogue_import_result %}
+    <div class="catalogue-import-result {{ catalogue_import_result.category }}"
+         role="{% if catalogue_import_result.category in ('error', 'warning') %}alert{% else %}status{% endif %}"
+         {% if catalogue_import_result.category not in ('error', 'warning') %}aria-live="polite"{% endif %}
+         tabindex="-1" data-catalogue-import-result>
+      <strong>{{ catalogue_import_result.heading }}</strong>
+      <span>{{ catalogue_import_result.message }}</span>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('root_catalogue_import') }}"
+          enctype="multipart/form-data" class="catalogue-import-form"
+          data-catalogue-import-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-row">
+        <label for="catalogue_source_url">1. USC catalogue page URL</label>
+        <input id="catalogue_source_url" name="source_url" type="url" required
+               maxlength="1000" autocomplete="url" spellcheck="false"
+               aria-describedby="catalogue-source-hint catalogue-url-detection"
+               value="{{ catalogue_import_form.get('source_url', '') }}"
+               placeholder="https://catalogue.usc.edu/preview_…">
+        <div class="form-hint" id="catalogue-source-hint">
+          Copy the full link from the same USC tab you saved.
+        </div>
+      </div>
+
+      <div class="catalogue-url-detection" id="catalogue-url-detection"
+           data-url-detection aria-live="polite">
+        <span class="catalogue-detection-mark" aria-hidden="true">→</span>
+        <span data-detection-copy>
+          We’ll detect the page type and catalogue year from the link.
+        </span>
+      </div>
+
+      <div class="catalogue-custom-year" data-custom-year hidden>
+        <div class="form-row">
+          <label for="custom_catalogue_label">Catalogue year</label>
+          <input id="custom_catalogue_label" name="custom_catalogue_label"
+                 placeholder="2025-2026" maxlength="9"
+                 pattern="20[0-9]{2}-20[0-9]{2}"
+                 value="{{ catalogue_import_form.get('custom_catalogue_label', '') }}"
+                 aria-describedby="custom-catalogue-label-hint">
+          <div class="form-hint" id="custom-catalogue-label-hint">
+            This link’s year is new here. Enter the year printed on the USC page.
+          </div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="file-drop" data-file-drop>
+          <label class="file-drop-label" for="catalogue_html" data-html-label>
+            2. Saved HTML file
+          </label>
+          <input id="catalogue_html" name="catalogue_html" type="file"
+                 accept=".html,.htm,text/html" required
+                 aria-describedby="catalogue-html-hint">
+          <div class="form-hint" id="catalogue-html-hint">
+            Webpage, HTML Only (.html / .htm) · max {{ max_catalogue_upload_mb }} MB ·
+            not .mhtml · discarded after import
+          </div>
+        </div>
+      </div>
+
+      <div class="catalogue-import-note" data-import-note>
+        Supports a Programs A–Z page, one program page, or one course page.
+      </div>
+
+      <div class="catalogue-import-actions">
+        <details>
+          <summary>How do I save a USC page?</summary>
+          <p>On the USC page, choose <strong>Save Page As</strong>, select <strong>Webpage, HTML Only</strong> (not “Webpage, Single File” / <span class="mono">.mhtml</span>), then choose that <span class="mono">.html</span> file here. You can paste the address-bar link as-is — a trailing <span class="mono">returnto=</span> is fine.</p>
+        </details>
+        <button type="submit" class="btn" data-import-button>Import USC page</button>
+      </div>
+    </form>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  </div>
+
+  <h2 class="root-group">Updates</h2>
+  <div class="panel-stack">
+
+  <div class="tile panel{% if staged or (uploaded and uploaded.error) %} is-open{% endif %}" id="app-update" data-panel="root-update">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon cardinal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>CoursePilot updates</h2>
+            <p class="panel-sub">Update package upload, install, undo</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if staged %}
+        <span class="badge open">Staged</span>
+        {% elif uploaded and uploaded.error %}
+        <span class="badge full">Upload failed</span>
+        {% else %}
+        <span class="badge root">v{{ app_version }}</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+    <form method="post" action="{{ url_for('root_upload') }}" enctype="multipart/form-data"
+          style="margin-bottom: 1rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-row">
+        <div class="file-drop" data-file-drop>
+          <label class="file-drop-label" for="package">Package file</label>
+          <input id="package" name="package" type="file" accept=".gz,.tgz,application/gzip"
+                 required>
+          <div class="form-hint">Must include <span class="mono">run.py</span>, <span class="mono">requirements.txt</span>, and <span class="mono">usc_alarm/</span>.</div>
+        </div>
+      </div>
+      <button type="submit" class="btn small">Upload &amp; stage</button>
+    </form>
+
+    {% if uploaded and uploaded.error %}
+    <div class="notice warn" style="margin-bottom: 0.85rem;">
+      Last upload failed validation: {{ uploaded.error }}
+    </div>
+    {% endif %}
+
+    {% if staged %}
+    <div class="notice info" style="margin-bottom: 0.85rem;">
+      <strong>Staged</strong>
+      {% if staged.version_hint %} — claims <span class="mono">v{{ staged.version_hint }}</span>{% endif %}
+      · {{ staged.member_count }} files
+      · {{ (staged.unpacked_bytes / 1024) | round(0) | int }} KB unpacked
+      · tops: {{ staged.top_level | join(', ') }}
+    </div>
+    <form method="post" action="{{ url_for('root_action') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="install">
+      <div class="form-row">
+        <label>
+          <input type="checkbox" name="run_pip" value="1" checked>
+          Run <span class="mono">pip install -r requirements.txt</span> in the project venv
+        </label>
+      </div>
+      <div class="form-row">
+        <label for="install_confirm">Type <strong>INSTALL</strong> to confirm</label>
+        <input id="install_confirm" name="confirm" autocomplete="off"
+               placeholder="INSTALL" required style="max-width: 12rem;">
+        <div class="form-hint">Copies staged files over the live install, then restarts the service.</div>
+      </div>
+      <div class="btn-row">
+        <button type="submit" class="btn gold small">Install update</button>
+      </div>
+    </form>
+    <form method="post" action="{{ url_for('root_action') }}" style="margin-top: 0.65rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="clear-package">
+      <button type="submit" class="btn ghost small">Clear staged package</button>
+    </form>
+    {% elif uploaded and not uploaded.error %}
+    <p class="muted">Upload saved (sha {{ uploaded.sha256[:16] }}…). Staging may have been cleared — re-upload if needed.</p>
+    {% else %}
+    <p class="muted" style="margin-bottom: 0;">No package staged yet.</p>
+    {% endif %}
+
+    <details class="root-more">
+      <summary>Undo the last update</summary>
+      <p class="muted">
+        Each install keeps a backup of the previous version under
+        <span class="mono">data/updates/backup</span>.
+      </p>
+    {% if backup_ready %}
+    <form method="post" action="{{ url_for('root_action') }}" style="margin-bottom: 1rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="rollback">
+      <div class="form-row">
+        <label for="rollback_confirm">Type <strong>ROLLBACK</strong> to restore the last backup</label>
+        <input id="rollback_confirm" name="confirm" autocomplete="off"
+               placeholder="ROLLBACK" required style="max-width: 12rem;">
+      </div>
+      <button type="submit" class="btn danger-ghost small">Roll back</button>
+    </form>
+    {% else %}
+    <p class="muted">No install backup yet.</p>
+    {% endif %}
+    </details>
+    </div>
+  </div>
+
+  <div class="tile panel" id="server" data-panel="root-server">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon warn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="7" rx="1.5"/>
+              <rect x="3" y="13" width="18" height="7" rx="1.5"/>
+              <path d="M7 7.5h.01M7 16.5h.01"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Server updates</h2>
+            <p class="panel-sub">Ubuntu updates, automatic updates, reboot</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if not server.ready %}
+        <span class="badge cancelled">Needs setup</span>
+        {% elif server.busy %}
+        <span class="badge paused">Working</span>
+        {% elif server.reboot_needed is not none %}
+        <span class="badge paused">Reboot needed</span>
+        {% else %}
+        <span class="badge open">Ready</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+    {% if not server.ready %}
+    <p class="muted">
+      The app has no admin rights on the server, so a small helper does this
+      work for it. The helper can only install Ubuntu updates, change the two
+      automatic-update settings and reboot.
+    </p>
+    <div class="form-row">
+      <label for="host_setup">One-time setup: open SSH on the VM and paste this</label>
+      <textarea id="host_setup" class="mono" rows="6" readonly
+                onclick="this.select()">{{ server.setup_command }}</textarea>
+      <div class="form-hint">Refresh this page afterwards and the controls appear.</div>
+    </div>
+    {% else %}
+    <div class="table-wrap">
+    <table>
+      <tr>
+        <td>Status</td>
+        <td>
+          {% if server.busy %}Working{% if server.running %}: {{ server.running }}{% endif %}… refresh to see progress
+          {% elif server.reboot_needed is not none %}Updates installed, waiting for a reboot{% if server.reboot_needed %} ({{ server.reboot_needed | join(', ') }}){% endif %}
+          {% elif server.updates_available %}Updates available{% else %}Up to date{% endif %}
+        </td>
+      </tr>
+      {% if server.updates_available %}
+      <tr><td>Available</td><td>{{ server.updates_available }}</td></tr>
+      {% endif %}
+      <tr>
+        <td>Automatic security updates</td>
+        <td>
+          {% if server.auto_updates is none %}Not installed{% elif server.auto_updates %}On{% else %}Off{% endif %}
+          {% if server.last_auto_run %}<span class="muted">· last ran {{ server.last_auto_run.strftime('%b %d, %H:%M UTC') }}</span>{% endif %}
+        </td>
+      </tr>
+      <tr>
+        <td>Automatic reboot when needed</td>
+        <td>{% if server.auto_reboot %}On, at {{ server.auto_reboot_time }} {{ server.timezone }}{% else %}Off{% endif %}</td>
+      </tr>
+    </table>
+    </div>
+
+    <form method="post" action="{{ url_for('root_action') }}" style="margin-top: 1rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="os-upgrade">
+      <div class="form-row">
+        <label>
+          <input type="checkbox" name="reboot_if_needed" value="1" checked>
+          Reboot afterwards if Ubuntu needs it (about a minute of downtime)
+        </label>
+      </div>
+      <button type="submit" class="btn ghost small" {% if server.busy %}disabled{% endif %}>Install updates now</button>
+    </form>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem;">
+      <form method="post" action="{{ url_for('root_action') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="autoupdate">
+        <input type="hidden" name="value" value="{{ 'off' if server.auto_updates else 'on' }}">
+        <button type="submit" class="btn ghost small">
+          Turn automatic updates {{ 'off' if server.auto_updates else 'on' }}
+        </button>
+      </form>
+      <form method="post" action="{{ url_for('root_action') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="autoreboot">
+        <input type="hidden" name="value" value="{{ 'off' if server.auto_reboot else 'on' }}">
+        <button type="submit" class="btn ghost small">
+          Turn automatic reboot {{ 'off' if server.auto_reboot else 'on' }}
+        </button>
+      </form>
+    </div>
+    <div class="form-hint">
+      Automatic updates install security fixes daily. With automatic reboot on,
+      the server restarts at 11:00 server time (3–4 a.m. Pacific on UTC) only
+      on days an update needs it.
+    </div>
+
+    <form method="post" action="{{ url_for('root_action') }}" style="margin-top: 1.25rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="reboot">
+      <div class="form-row">
+        <label for="reboot_confirm">Type <strong>REBOOT</strong> to restart the server now</label>
+        <input id="reboot_confirm" name="confirm" autocomplete="off"
+               placeholder="REBOOT" required style="max-width: 12rem;">
+        <div class="form-hint">The site is down for about a minute, then comes back by itself.</div>
+      </div>
+      <button type="submit" class="btn danger-ghost small">Reboot server</button>
+    </form>
+
+    {% if server.log_tail %}
+    <details style="margin-top: 1rem;">
+      <summary>Recent helper output</summary>
+      <pre class="mono" style="white-space: pre-wrap; font-size: 0.8rem; max-height: 18rem; overflow: auto;">{{ server.log_tail | join('\n') }}</pre>
+    </details>
+    {% endif %}
+    {% endif %}
+    </div>
+  </div>
+
+  </div>
+
+  <h2 class="root-group">Server &amp; tools</h2>
+  <div class="panel-stack">
+
+  <div class="tile panel" id="memory" data-panel="root-memory">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon gold">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Server health</h2>
+            <p class="panel-sub">Memory, disk, uptime, cleanup, restart</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if mem.percent_used is not none and mem.percent_used >= 90 %}
+        <span class="badge full">Memory critical</span>
+        {% elif root_disk and root_disk.percent_used is not none and root_disk.percent_used >= 90 %}
+        <span class="badge full">Disk full</span>
+        {% elif mem.percent_used is not none and mem.percent_used >= 75 %}
+        <span class="badge checking">Memory high</span>
+        {% else %}
+        <span class="badge open">OK</span>
+        {% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+
+    <h3 class="root-sub">Memory</h3>
+    {% set total = mem.total_bytes or 0 %}
+    {% set used = mem.used_bytes or 0 %}
+    {% set cache = (mem.buffers_bytes or 0) + (mem.cached_bytes or 0) + (mem.sreclaimable_bytes or 0) %}
+    {% set used_pct = (100.0 * used / total) if total else 0 %}
+    {% set cache_pct = (100.0 * cache / total) if total else 0 %}
+    {% set free_pct = [100 - used_pct - cache_pct, 0] | max %}
+    <div class="meter-stack" title="Used vs reclaimable cache vs free">
+      <i class="seg-used" style="width: {{ [used_pct, 100] | min }}%;"></i>
+      <i class="seg-cache" style="width: {{ [cache_pct, 100 - used_pct] | min }}%;"></i>
+      <i class="seg-free" style="width: {{ free_pct }}%;"></i>
+    </div>
+    <div class="meter-legend">
+      <span><i class="swatch used"></i>Used {{ fmt_bytes(mem.used_bytes) }}
+        {% if mem.percent_used is not none %}({{ mem.percent_used }}%){% endif %}</span>
+      <span><i class="swatch cache"></i>Buffers/cache {{ fmt_bytes(cache if cache else none) }}</span>
+      <span><i class="swatch free"></i>Available {{ fmt_bytes(mem.available_bytes) }}</span>
+    </div>
+
+    <h3 class="root-sub">Storage</h3>
+    {% for disk in host.disks %}
+    {% set pct = disk.percent_used or 0 %}
+    <div style="margin-top: {% if loop.first %}0.35rem{% else %}0.85rem{% endif %};">
+      <div style="display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+        <strong>{{ disk.label }}</strong>
+        <span class="mono muted">{{ fmt_bytes(disk.used_bytes) }} / {{ fmt_bytes(disk.total_bytes) }}</span>
+      </div>
+      <div class="meter {% if pct >= 90 %}danger{% elif pct >= 80 %}warn{% elif disk.label == 'Data directory' %}gold{% endif %}">
+        <span style="width: {{ [pct, 100] | min }}%;"></span>
+      </div>
+      <div class="diag-sub">{{ fmt_bytes(disk.free_bytes) }} free · <span class="mono">{{ disk.path }}</span></div>
+    </div>
+    {% else %}
+    <p class="muted">Disk stats unavailable.</p>
+    {% endfor %}
+
+    <h3 class="root-sub">Runtime</h3>
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          <tr>
+            <td>Version</td>
+            <td class="mono">{{ app_version }}</td>
+          </tr>
+          <tr>
+            <td>Python</td>
+            <td class="mono">{{ python_version }}</td>
+          </tr>
+          <tr>
+            <td>Host uptime</td>
+            <td>{{ fmt_duration(host.host_uptime_seconds) }}</td>
+          </tr>
+          <tr>
+            <td>App uptime</td>
+            <td>{% if uptime %}{{ uptime }}{% else %}<span class="muted">—</span>{% endif %}</td>
+          </tr>
+          <tr>
+            <td>Load / CPUs</td>
+            <td class="mono">
+              {% if host.load_1 is not none %}
+              {{ '%.2f'|format(host.load_1) }} {{ '%.2f'|format(host.load_5) }} {{ '%.2f'|format(host.load_15) }}
+              {% else %}—
+              {% endif %}
+              <span class="muted">/ {{ host.cpu_count or '—' }}</span>
+            </td>
+          </tr>
+          <tr>
+            <td>Hostname</td>
+            <td class="mono" style="word-break: break-all; font-size: 0.82rem;">{{ host.hostname or '—' }}</td>
+          </tr>
+          <tr>
+            <td>DB size</td>
+            <td class="mono">{{ db_size }}</td>
+          </tr>
+          <tr>
+            <td>SMTP</td>
+            <td>
+              {% if smtp_configured %}
+              <span class="badge open">Configured</span>
+              {% else %}
+              <span class="badge cancelled">Not set</span>
+              {% endif %}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% if host.e2_micro_hints %}
+    <ul class="muted" style="margin: 0.75rem 0 0; padding-left: 1.1rem; font-size: 0.82rem;">
+      {% for hint in host.e2_micro_hints %}
+      <li>{{ hint }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <p class="muted" style="margin: 0.5rem 0 0; font-size: 0.82rem; word-break: break-all;">
+      Install: <span class="mono">{{ app_root }}</span>
+    </p>
+
+    <div class="mem-controls">
+      <h3>Reclaim controls</h3>
+      <p class="muted" style="margin: 0 0 0.65rem; font-size: 0.82rem;">
+        Safe for e2-micro: prune logs, vacuum SQLite, run Python GC, and optionally ask the kernel to drop page cache.
+        Dropping caches needs write access to <span class="mono">/proc/sys/vm/drop_caches</span>
+        {% if mem.drop_caches_writable %}
+        — <span class="badge open">available</span>
+        {% else %}
+        — <span class="badge cancelled">not writable by this service</span>
+        {% endif %}
+      </p>
+      <div class="btn-row">
+        <form method="post" action="{{ url_for('root_action') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="memory-gc">
+          <button type="submit" class="btn ghost small">Python GC</button>
+        </form>
+        <form method="post" action="{{ url_for('root_action') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="purge-logs">
+          <button type="submit" class="btn ghost small">Prune logs</button>
+        </form>
+        <form method="post" action="{{ url_for('root_action') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="vacuum">
+          <button type="submit" class="btn ghost small">Vacuum DB</button>
+        </form>
+        <form method="post" action="{{ url_for('root_action') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="memory-trim">
+          <button type="submit" class="btn small">Full trim</button>
+        </form>
+        {% if mem.drop_caches_writable %}
+        <form method="post" action="{{ url_for('root_action') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="memory-drop-caches">
+          <input type="hidden" name="level" value="1">
+          <button type="submit" class="btn ghost small">Drop page cache</button>
+        </form>
+        <form method="post" action="{{ url_for('root_action') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="memory-drop-caches">
+          <input type="hidden" name="level" value="3">
+          <button type="submit" class="btn ghost small">Drop all caches</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+
+    <h3 class="root-sub">Restart the app</h3>
+    <form method="post" action="{{ url_for('root_action') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="restart">
+      <div class="form-row">
+        <label for="restart_confirm">Type <strong>RESTART</strong> to bounce the process</label>
+        <input id="restart_confirm" name="confirm" autocomplete="off"
+               placeholder="RESTART" required style="max-width: 12rem;">
+        <div class="form-hint">Works with systemd <span class="mono">Restart=always</span>. Locally, the process exits.</div>
+      </div>
+      <button type="submit" class="btn ghost small">Restart service</button>
+    </form>
+
+    <details class="root-more">
+      <summary>Memory details and top processes</summary>
+    <div class="diag-grid cols-3">
+      <div class="diag-item">
+        <div class="diag-label">Used / total</div>
+        <div class="diag-value">{{ fmt_bytes(mem.used_bytes) }}</div>
+        <div class="diag-sub">of {{ fmt_bytes(mem.total_bytes) }}
+          {% if mem.available_bytes is not none %}· {{ fmt_bytes(mem.available_bytes) }} available{% endif %}
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Free (unused)</div>
+        <div class="diag-value">{{ fmt_bytes(mem.free_bytes) }}</div>
+        <div class="diag-sub">not counting reclaimable cache</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Buffers / cache</div>
+        <div class="diag-value">
+          {% if mem.buffers_bytes is not none or mem.cached_bytes is not none %}
+          {{ fmt_bytes((mem.buffers_bytes or 0) + (mem.cached_bytes or 0)) }}
+          {% else %}—{% endif %}
+        </div>
+        <div class="diag-sub">
+          {% if mem.sreclaimable_bytes is not none %}
+          + {{ fmt_bytes(mem.sreclaimable_bytes) }} slab reclaimable
+          {% else %}reclaimable under pressure{% endif %}
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Active / inactive</div>
+        <div class="diag-value">{{ fmt_bytes(mem.active_bytes) }}</div>
+        <div class="diag-sub">inactive {{ fmt_bytes(mem.inactive_bytes) }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Dirty / writeback</div>
+        <div class="diag-value">{{ fmt_bytes(mem.dirty_bytes) }}</div>
+        <div class="diag-sub">writeback {{ fmt_bytes(mem.writeback_bytes) }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Mapped / shmem</div>
+        <div class="diag-value">{{ fmt_bytes(mem.mapped_bytes) }}</div>
+        <div class="diag-sub">shmem {{ fmt_bytes(mem.shmem_bytes) }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Swap</div>
+        <div class="diag-value">{{ fmt_bytes(mem.swap_used_bytes) }}</div>
+        <div class="diag-sub">of {{ fmt_bytes(mem.swap_total_bytes) }}
+          {% if mem.swap_cached_bytes %}· cached {{ fmt_bytes(mem.swap_cached_bytes) }}{% endif %}
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">Commit</div>
+        <div class="diag-value">{{ fmt_bytes(mem.committed_as_bytes) }}</div>
+        <div class="diag-sub">limit {{ fmt_bytes(mem.commit_limit_bytes) }}</div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">PSI pressure (avg10)</div>
+        <div class="diag-value">
+          {% if mem.pressure_some_avg10 is not none %}
+          {{ '%.2f'|format(mem.pressure_some_avg10) }}%
+          {% else %}—{% endif %}
+        </div>
+        <div class="diag-sub">
+          some
+          {% if mem.pressure_full_avg10 is not none %}
+          · full {{ '%.2f'|format(mem.pressure_full_avg10) }}%
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="diag-grid cols-3" style="margin-top: 1rem;">
+      <div class="diag-item">
+        <div class="diag-label">This process RSS</div>
+        <div class="diag-value">{{ fmt_bytes(mem.process_rss_bytes) }}</div>
+        <div class="diag-sub">
+          peak {{ fmt_bytes(mem.process_rss_peak_bytes) }}
+          · VMS {{ fmt_bytes(mem.process_vms_bytes) }}
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">PID / threads / FDs</div>
+        <div class="diag-value">{{ mem.process_pid or '—' }}</div>
+        <div class="diag-sub">
+          {{ mem.process_threads if mem.process_threads is not none else '—' }} threads
+          · {{ mem.process_fds if mem.process_fds is not none else '—' }} fds
+        </div>
+      </div>
+      <div class="diag-item">
+        <div class="diag-label">cgroup / MemoryMax</div>
+        <div class="diag-value">
+          {% if mem.cgroup_percent is not none %}{{ mem.cgroup_percent }}%{% else %}{{ fmt_bytes(mem.cgroup_usage_bytes) }}{% endif %}
+        </div>
+        <div class="diag-sub">
+          {{ fmt_bytes(mem.cgroup_usage_bytes) }} of {{ fmt_bytes(mem.cgroup_limit_bytes) }}
+        </div>
+      </div>
+    </div>
+    {% if mem.cgroup_limit_bytes and mem.cgroup_percent is not none %}
+    <div class="meter {% if mem.cgroup_percent >= 90 %}danger{% elif mem.cgroup_percent >= 75 %}warn{% endif %}"
+         style="margin-top: 0.55rem;">
+      <span style="width: {{ [mem.cgroup_percent, 100] | min }}%;"></span>
+    </div>
+    {% endif %}
+
+    {% if mem.top_processes %}
+    <div class="mem-controls">
+      <h3>Top processes by RSS</h3>
+      <div class="table-wrap">
+        <table class="proc-table">
+          <thead>
+            <tr>
+              <th>PID</th>
+              <th>Name</th>
+              <th>RSS</th>
+              <th>Command</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in mem.top_processes %}
+            <tr>
+              <td class="mono">{{ p.pid }}</td>
+              <td>
+                <strong>{{ p.name }}</strong>
+                {% if p.is_self %}<span class="badge root">this app</span>{% endif %}
+              </td>
+              <td class="mono">{{ fmt_bytes(p.rss_bytes) }}</td>
+              <td class="cmd mono" title="{{ p.cmd }}">{{ p.cmd }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+    </details>
+    </div>
+  </div>
+
+  <div class="tile panel" id="tabs" data-panel="root-tabs">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon neutral">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Tab visibility</h2>
+            <p class="panel-sub">My plan, Explore, Schedule and their sub-tabs</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        {% set hidden_tabs = [hide_plan, hide_explore, hide_sub_programs, hide_sub_graduate, hide_schedule, hide_sub_find_classes, hide_sub_seat_alerts] | select | list | length %}
+        <span class="badge {% if hidden_tabs %}paused{% else %}cancelled{% endif %}">{% if hidden_tabs %}{{ hidden_tabs }} hidden{% else %}All visible{% endif %}</span>
+      </span>
+    </button>
+    <div class="panel-body">
+    <p class="muted" style="margin-top: 0;">Hide parts of the site from everyone except you.</p>
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          <tr>
+            <td>My plan tab</td>
+            <td>
+              {% if hide_plan %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_plan">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_plan else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_plan else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Explore tab</td>
+            <td>
+              {% if hide_explore %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_explore">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_explore else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_explore else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-left: 2rem; color: var(--muted);">↳ Programs sub-tab</td>
+            <td>
+              {% if hide_sub_programs %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_sub_programs">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_programs else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_sub_programs else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-left: 2rem; color: var(--muted);">↳ Graduate goal sub-tab</td>
+            <td>
+              {% if hide_sub_graduate %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_sub_graduate">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_graduate else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_sub_graduate else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td>Schedule tab</td>
+            <td>
+              {% if hide_schedule %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_schedule">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_schedule else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_schedule else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-left: 2rem; color: var(--muted);">↳ Find classes sub-tab</td>
+            <td>
+              {% if hide_sub_find_classes %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_sub_find_classes">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_find_classes else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_sub_find_classes else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-left: 2rem; color: var(--muted);">↳ Seat alerts sub-tab</td>
+            <td>
+              {% if hide_sub_seat_alerts %}
+              <span class="badge cancelled">Hidden</span>
+              {% else %}
+              <span class="badge open">Visible</span>
+              {% endif %}
+            </td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('root_action') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="hide_sub_seat_alerts">
+                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_seat_alerts else '1' }}">
+                <button type="submit" class="btn ghost small">
+                  {{ 'Show' if hide_sub_seat_alerts else 'Hide' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    </div>
+  </div>
+
+  <div class="tile panel" id="files" data-panel="root-files">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon neutral">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>File browser</h2>
+            <p class="panel-sub">Browse install · upload/delete under data/</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        <span class="badge cancelled mono">{{ browser.rel_path or 'install' }}</span>
+      </span>
+    </button>
+    <div class="panel-body">
+
+    <nav class="crumbs" aria-label="Path">
+      {% for label, rel in browser.crumbs %}
+        {% if not loop.last %}
+        <a href="{{ url_for('root_portal', path=rel) }}">{{ label }}</a>
+        <span class="sep">/</span>
+        {% else %}
+        <span class="here">{{ label }}</span>
+        {% endif %}
+      {% endfor %}
+    </nav>
+
+    {% if browser.error %}
+    <div class="notice warn">{{ browser.error }}</div>
+    {% endif %}
+
+    <div class="table-wrap">
+      <table class="browser-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Size</th>
+            <th>Modified (UTC)</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if browser.parent_rel is not none %}
+          <tr>
+            <td class="name-cell" colspan="4">
+              <a class="dir-link" href="{{ url_for('root_portal', path=browser.parent_rel) }}">../</a>
+            </td>
+          </tr>
+          {% endif %}
+          {% for e in browser.entries %}
+          <tr>
+            <td class="name-cell">
+              {% if e.protected %}
+              <span class="muted">{{ e.name }}</span>
+              <span class="badge cancelled">protected</span>
+              {% elif e.is_dir %}
+              <a class="dir-link" href="{{ url_for('root_portal', path=e.rel_path) }}">{{ e.name }}/</a>
+              {% else %}
+              <span class="mono">{{ e.name }}</span>
+              {% endif %}
+            </td>
+            <td class="mono muted">
+              {% if e.is_dir %}—{% elif e.protected %}—{% else %}{{ fmt_bytes(e.size_bytes) }}{% endif %}
+            </td>
+            <td class="mono muted">{{ e.modified_at or '—' }}</td>
+            <td class="actions">
+              {% if not e.is_dir and not e.protected and e.rel_path.startswith('data/') %}
+              <form method="post" action="{{ url_for('root_files_action') }}"
+                    onsubmit="return confirm('Delete {{ e.name }}?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="path" value="{{ browser.rel_path }}">
+                <input type="hidden" name="target" value="{{ e.rel_path }}">
+                <button type="submit" class="btn danger-ghost small">Delete</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="4" class="muted">This folder is empty.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if browser.can_upload %}
+    <div class="browser-actions">
+      <form method="post" action="{{ url_for('root_files_upload') }}" enctype="multipart/form-data"
+            class="form-row" style="flex: 2 1 260px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="path" value="{{ browser.rel_path }}">
+        <div class="file-drop" data-file-drop>
+          <label class="file-drop-label" for="browser_file">Drop a file into this folder</label>
+          <input id="browser_file" name="file" type="file" required>
+          <div class="form-hint">Max {{ max_browser_upload_mb }} MB · data/ only · secrets blocked</div>
+        </div>
+        <button type="submit" class="btn small" style="margin-top: 0.55rem;">Upload file</button>
+      </form>
+      <form method="post" action="{{ url_for('root_files_action') }}" class="form-row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="mkdir">
+        <input type="hidden" name="path" value="{{ browser.rel_path }}">
+        <label for="new_folder">New folder</label>
+        <input id="new_folder" name="name" maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}"
+               placeholder="folder-name" required>
+        <button type="submit" class="btn ghost small" style="margin-top: 0.55rem;">Create</button>
+      </form>
+    </div>
+    {% else %}
+    <p class="muted" style="margin: 0.75rem 0 0;">
+      Open <a href="{{ url_for('root_portal', path='data') }}">data/</a> to upload or delete files.
+      Code updates go through the package installer below.
+    </p>
+    {% endif %}
+    </div>
+  </div>
+
+  <div class="tile panel" id="events" data-panel="root-events">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon neutral">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 6h13"/>
+              <path d="M8 12h13"/>
+              <path d="M8 18h13"/>
+              <path d="M3 6h.01"/>
+              <path d="M3 12h.01"/>
+              <path d="M3 18h.01"/>
+            </svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>Recent root events</h2>
+            <p class="panel-sub">Latest root-portal actions</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        <span class="badge cancelled">{{ recent_root_events | length }}</span>
+      </span>
+    </button>
+    <div class="panel-body">
+    {% if recent_root_events %}
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          {% for e in recent_root_events %}
+          <tr>
+            <td class="mono muted" style="white-space: nowrap; font-size: 0.8rem;">
+              {{ e.created_at[:16] | replace('T', ' ') }}
+            </td>
+            <td>
+              <span class="badge {% if e.level == 'error' %}full{% elif e.level == 'warning' %}checking{% else %}open{% endif %}">
+                {{ e.level }}
+              </span>
+            </td>
+            <td style="font-size: 0.88rem;">{{ e.message }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="margin: 0;">No root events yet.</p>
+    {% endif %}
+    <p class="muted" style="margin: 0.75rem 0 0;">
+      Full history lives in
+      <a href="{{ url_for('admin_logs') }}?category=root">Admin → Logs</a>.
+    </p>
+    </div>
+  </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block head %}
+<style>
+  /* Root page layout: status at a glance, then grouped, collapsed sections. */
+  .root-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem 2.5rem;
+  }
+  .root-status {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 2rem;
+  }
+  .tile.cardinal .root-status a {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    color: inherit;
+    text-decoration: none;
+  }
+  .root-status span {
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+  .root-status strong { font-size: 0.95rem; font-weight: 600; }
+  .tile.cardinal .root-status a:hover strong { text-decoration: underline; }
+  .root-attention ul {
+    list-style: none;
+    margin: 0.35rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .root-attention li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .root-group {
+    grid-column: span 12;
+    margin: 0.6rem 0 -0.35rem 0.25rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .root-sub { margin: 1.35rem 0 0.55rem; font-size: 0.95rem; }
+  .panel-body-inner > .root-sub:first-child { margin-top: 0; }
+  .root-more { margin-top: 1.25rem; }
+  .root-more > summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+  .root-more[open] > summary { margin-bottom: 0.75rem; }
+  .tile.panel[id] { scroll-margin-top: 1rem; }
+  .catalogue-import-card {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    gap: clamp(1.25rem, 3vw, 2.5rem);
+    align-items: start;
+    scroll-margin-top: 1rem;
+  }
+  .catalogue-import-head h2 {
+    margin: 0.1rem 0 0;
+    font-size: 1.2rem;
+    letter-spacing: -0.02em;
+  }
+  .catalogue-import-head .panel-sub {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 0.86rem;
+  }
+  .catalogue-import-summary {
+    display: grid;
+    gap: 0.45rem;
+    margin-top: 1rem;
+  }
+  .catalogue-import-summary span {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: var(--radius-sm);
+    background: var(--neutral-bg);
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+  .catalogue-import-summary strong {
+    color: var(--text);
+    font-size: 0.95rem;
+  }
+  .catalogue-import-summary small {
+    color: inherit;
+    font-size: inherit;
+  }
+  .catalogue-import-summary em {
+    grid-column: 1 / -1;
+    color: var(--warn);
+    font-size: 0.72rem;
+    font-style: normal;
+    font-weight: 700;
+  }
+  .catalogue-import-form {
+    grid-column: 2;
+    width: 100%;
+    max-width: 720px;
+  }
+  .catalogue-import-result {
+    grid-column: 2;
+    display: grid;
+    gap: 0.2rem;
+    width: 100%;
+    max-width: 720px;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid #b7d7c2;
+    border-radius: var(--radius-sm);
+    background: #edf8f1;
+    color: #235d38;
+    font-size: 0.82rem;
+    line-height: 1.45;
+  }
+  .catalogue-import-result.error {
+    border-color: var(--danger);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  .catalogue-import-result.warning {
+    border-color: #e1c48a;
+    background: var(--warn-bg);
+    color: var(--warn);
+  }
+  .catalogue-import-result:focus-visible {
+    outline: 3px solid var(--text);
+    outline-offset: 3px;
+  }
+  .catalogue-url-detection {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin: -0.35rem 0 0.85rem;
+    padding: 0.6rem 0.7rem;
+    border-radius: var(--radius-sm);
+    background: var(--neutral-bg);
+    color: var(--muted);
+    font-size: 0.78rem;
+    line-height: 1.4;
+  }
+  .catalogue-detection-mark {
+    display: grid;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: 0 0 auto;
+    place-items: center;
+    border-radius: 999px;
+    background: #d9e1e9;
+    color: #425466;
+    font-size: 0.72rem;
+    font-weight: 900;
+  }
+  .catalogue-url-detection.is-valid {
+    background: #edf8f1;
+    color: #235d38;
+  }
+  .catalogue-url-detection.is-valid .catalogue-detection-mark {
+    background: #2d7a49;
+    color: #fff;
+  }
+  .catalogue-url-detection.is-invalid {
+    background: var(--warn-bg);
+    color: var(--warn);
+  }
+  .catalogue-url-detection.is-invalid .catalogue-detection-mark {
+    background: var(--warn);
+    color: #fff;
+  }
+  .catalogue-custom-year {
+    margin-bottom: 0.85rem;
+    padding: 0.8rem;
+    border-radius: var(--radius-sm);
+    background: var(--neutral-bg);
+  }
+  .catalogue-custom-year[hidden] { display: none !important; }
+  .catalogue-custom-year .form-row { margin: 0; }
+  .catalogue-import-note {
+    margin: 0.75rem 0;
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: #eaf1f8;
+    color: #33567a;
+    font-size: 0.8rem;
+    line-height: 1.45;
+  }
+  .catalogue-import-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .catalogue-import-actions details {
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+  .catalogue-import-actions summary {
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .catalogue-import-actions details p {
+    max-width: 460px;
+    margin: 0.5rem 0 0;
+    line-height: 1.45;
+  }
+  .flash.warning { background: var(--warn-bg); color: var(--warn); }
+  @media (max-width: 820px) {
+    .catalogue-import-card { grid-template-columns: 1fr; }
+    .catalogue-import-form,
+    .catalogue-import-result { grid-column: 1; }
+    .catalogue-import-summary {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .catalogue-import-summary span {
+      align-items: flex-start;
+      grid-template-columns: 1fr;
+      gap: 0.1rem;
+    }
+  }
+  @media (max-width: 620px) {
+    .catalogue-import-summary span {
+      padding: 0.5rem;
+    }
+    .catalogue-import-summary strong { font-size: 0.9rem; }
+    .catalogue-import-summary small { font-size: 0.68rem; }
+    .catalogue-import-actions {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .catalogue-import-actions .btn { width: 100%; }
+  }
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('[data-file-drop]').forEach(function (zone) {
+    var input = zone.querySelector('input[type="file"]');
+    if (!input) return;
+    ['dragenter', 'dragover'].forEach(function (evt) {
+      zone.addEventListener(evt, function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        zone.classList.add('is-dragover');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function (evt) {
+      zone.addEventListener(evt, function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        zone.classList.remove('is-dragover');
+      });
+    });
+    zone.addEventListener('drop', function (e) {
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      input.files = e.dataTransfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  });
+
+  var form = document.querySelector('[data-catalogue-import-form]');
+  if (!form) return;
+  var sourceInput = form.querySelector('[name="source_url"]');
+  var detection = form.querySelector('[data-url-detection]');
+  var detectionMark = detection.querySelector('.catalogue-detection-mark');
+  var detectionCopy = detection.querySelector('[data-detection-copy]');
+  var htmlLabel = form.querySelector('[data-html-label]');
+  var button = form.querySelector('[data-import-button]');
+  var custom = form.querySelector('[data-custom-year]');
+  var customLabel = form.querySelector('[name="custom_catalogue_label"]');
+  var knownYears = {{ catalogue_years | tojson }};
+  var knownById = {};
+  knownYears.forEach(function (row) {
+    knownById[String(row.catoid)] = row.label;
+  });
+  var copy = {
+    program_index: {
+      label: 'Programs A–Z',
+      file: '2. Saved Programs A–Z page',
+      button: 'Import programs list'
+    },
+    program: {
+      label: 'Program requirements',
+      file: '2. Saved program page',
+      button: 'Import requirements'
+    },
+    course: {
+      label: 'Course prerequisites',
+      file: '2. Saved course page',
+      button: 'Import prerequisites'
+    }
+  };
+
+  function positiveId(value) {
+    return /^[1-9][0-9]*$/.test(value || '');
+  }
+
+  // USC often appends returnto= when you open a program from Programs A–Z.
+  var ALLOWED_EXTRA = { returnto: true };
+
+  function requiredParams(params, names) {
+    if (!names.every(function (name) {
+      return params.getAll(name).length === 1;
+    })) return false;
+    return Array.from(params.keys()).every(function (key) {
+      return names.indexOf(key) !== -1 || ALLOWED_EXTRA[key];
+    });
+  }
+
+  function detectUrl() {
+    if (!sourceInput.value.trim()) return null;
+    var url;
+    try {
+      url = new URL(sourceInput.value.trim());
+    } catch (_err) {
+      return false;
+    }
+    if (url.protocol !== 'https:' || url.hostname !== 'catalogue.usc.edu' ||
+        url.username || url.password || url.hash) return false;
+    var path = url.pathname.toLowerCase();
+    var params = url.searchParams;
+    var catoid = params.get('catoid');
+    var kind = null;
+    if (path === '/content.php' && requiredParams(params, ['catoid', 'navoid']) &&
+        positiveId(params.get('navoid'))) {
+      kind = 'program_index';
+    } else if (path === '/preview_program.php' &&
+               requiredParams(params, ['catoid', 'poid']) &&
+               positiveId(params.get('poid'))) {
+      kind = 'program';
+    } else if ((path === '/preview_course.php' ||
+                path === '/preview_course_nopop.php') &&
+               requiredParams(params, ['catoid', 'coid']) &&
+               positiveId(params.get('coid'))) {
+      kind = 'course';
+    }
+    if (!kind || !positiveId(catoid)) return false;
+    return { kind: kind, catoid: catoid };
+  }
+
+  function updateDetection() {
+    var found = detectUrl();
+    detection.classList.remove('is-valid', 'is-invalid');
+    if (found === null) {
+      detectionMark.textContent = '→';
+      detectionCopy.textContent =
+        'We’ll detect the page type and catalogue year from the link.';
+      custom.hidden = true;
+      customLabel.required = false;
+      htmlLabel.textContent = '2. Saved HTML file';
+      button.textContent = 'Import USC page';
+      return;
+    }
+    if (found === false) {
+      detection.classList.add('is-invalid');
+      detectionMark.textContent = '!';
+      detectionCopy.textContent =
+        'Use an exact USC Programs A–Z, program, or course link.';
+      custom.hidden = true;
+      customLabel.required = false;
+      htmlLabel.textContent = '2. Saved HTML file';
+      button.textContent = 'Import USC page';
+      return;
+    }
+
+    var state = copy[found.kind];
+    var yearLabel = knownById[found.catoid];
+    detection.classList.add('is-valid');
+    detectionMark.textContent = '✓';
+    detectionCopy.textContent = state.label + ' · ' + (
+      yearLabel ? yearLabel.replace('-', '–') :
+        'new catalogue ID ' + found.catoid + ' — enter its year below'
+    );
+    custom.hidden = Boolean(yearLabel);
+    customLabel.required = !yearLabel;
+    htmlLabel.textContent = state.file;
+    button.textContent = state.button;
+  }
+
+  var htmlInput = form.querySelector('#catalogue_html');
+
+  function htmlFileLooksOk() {
+    if (!htmlInput || !htmlInput.files || !htmlInput.files.length) return true;
+    var name = (htmlInput.files[0].name || '').toLowerCase();
+    if (/\.mhtml?$/.test(name) || name.endsWith('.mht')) {
+      htmlInput.setCustomValidity(
+        'Save again as “Webpage, HTML Only” (.html), not Single File (.mhtml).'
+      );
+      return false;
+    }
+    if (!/\.html?$/.test(name)) {
+      htmlInput.setCustomValidity('Choose a .html or .htm file saved from USC.');
+      return false;
+    }
+    htmlInput.setCustomValidity('');
+    return true;
+  }
+
+  sourceInput.addEventListener('input', function () {
+    sourceInput.setCustomValidity('');
+    updateDetection();
+  });
+  if (htmlInput) {
+    htmlInput.addEventListener('change', function () {
+      htmlFileLooksOk();
+      if (htmlInput.validationMessage) htmlInput.reportValidity();
+    });
+  }
+  form.addEventListener('submit', function (event) {
+    if (detectUrl() === false) {
+      event.preventDefault();
+      sourceInput.setCustomValidity(
+        'Paste an exact catalogue.usc.edu Programs A–Z, program, or course URL.'
+      );
+      sourceInput.reportValidity();
+      return;
+    }
+    if (!htmlFileLooksOk()) {
+      event.preventDefault();
+      htmlInput.reportValidity();
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Importing…';
+    form.setAttribute('aria-busy', 'true');
+  });
+  updateDetection();
+
+  var result = document.querySelector('[data-catalogue-import-result]');
+  if (result) result.focus({ preventScroll: true });
+});
+</script>
+<script>
+// Status links and redirects land on the right card, opened.
+document.addEventListener('DOMContentLoaded', function () {
+  function openPanel(id, scroll) {
+    var panel = id && document.getElementById(id);
+    if (!panel || !panel.classList.contains('panel')) return;
+    if (!panel.classList.contains('is-open')) {
+      var toggle = panel.querySelector(':scope > .panel-toggle');
+      if (toggle) toggle.click();
+    }
+    if (scroll) panel.scrollIntoView({ block: 'start' });
+  }
+  window.addEventListener('hashchange', function () {
+    openPanel(window.location.hash.slice(1), false);
+  });
+  document.querySelectorAll('.tile.panel[id] form').forEach(function (form) {
+    form.addEventListener('submit', function () {
+      try { sessionStorage.setItem('usc-root-return', form.closest('.tile.panel[id]').id); } catch (e) {}
+    });
+  });
+  var back = null;
+  try {
+    back = sessionStorage.getItem('usc-root-return');
+    sessionStorage.removeItem('usc-root-return');
+  } catch (e) {}
+  // Land on the card a redirect points at (#hash) or the one whose form was
+  // just submitted, and show the action's result inside it, so it's visible
+  // without scrolling back to the top of the page.
+  var target = window.location.hash.slice(1) || back;
+  var panel = target && document.getElementById(target);
+  if (panel && panel.classList.contains('panel')) {
+    var body = panel.querySelector(':scope > .panel-body > .panel-body-inner');
+    if (body) {
+      document.querySelectorAll('.flash').forEach(function (flash) {
+        if (!flash.closest('.tile.panel')) {
+          flash.style.marginBottom = '0.85rem';
+          body.insertBefore(flash, body.firstChild);
+        }
+      });
+    }
+    openPanel(target, true);
+  }
+});
+</script>
+{% endblock %}

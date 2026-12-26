@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}Confirm STARS report — CoursePilot{% endblock %}
+
+{%- set kind_labels = {
+  "major": "Major", "minor": "Minor", "ge": "General education",
+  "writing": "Writing", "language": "Foreign language", "gpa": "GPA",
+  "units": "Units", "registration": "Current registration",
+  "other_courses": "Other courses", "other": "Requirement"
+} -%}
+
+{% block content %}
+{%- set data = draft.data -%}
+{%- set header = data.header or {} -%}
+{%- set units = data.units or {} -%}
+{%- set is_edit = draft.source == "edit" -%}
+
+<div class="bento">
+  <div class="tile cardinal s12">
+    <p class="tile-kicker">Degree Status Planner</p>
+    <h1 class="hero-title">
+      {% if is_edit %}Edit your STARS report{% else %}Confirm your STARS report{% endif %}
+    </h1>
+    <p class="hero-sub muted">
+      {% if is_edit %}
+      Change any value below. Your overrides replace the parsed fields for
+      planning &mdash; STARS remains the official record.
+      {% else %}
+      We parsed your PDF. Walk through the values, override anything that
+      looks wrong, then confirm to save.
+      {% endif %}
+    </p>
+  </div>
+
+  <form method="post" action="{{ url_for('degree_confirm') }}" class="tile s12">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="channel-head" style="margin-bottom: 0.85rem;">
+      <div class="channel-icon gold">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      </div>
+      <div>
+        <h2 style="margin: 0;">Program details</h2>
+        <p class="channel-sub">
+          {% if draft.filename %}From {{ draft.filename }} &middot; {% endif %}
+          Override any field that the parser got wrong.
+        </p>
+      </div>
+    </div>
+
+    <div class="form-grid">
+      <div class="form-row" style="margin: 0;">
+        <label for="student_name">Student name</label>
+        <input id="student_name" name="student_name" type="text"
+               value="{{ header.student_name or '' }}">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="degree">Degree</label>
+        <input id="degree" name="degree" type="text"
+               value="{{ header.degree or '' }}">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="major">Major</label>
+        <input id="major" name="major" type="text"
+               value="{{ header.major or '' }}">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="minor">Minor</label>
+        <input id="minor" name="minor" type="text"
+               value="{{ header.minor or '' }}"
+               placeholder="Optional">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="catalog_year_label">Catalog year</label>
+        <input id="catalog_year_label" name="catalog_year_label" type="text"
+               value="{{ header.catalog_year_label or '' }}"
+               placeholder="e.g. 2025-2026">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="class_level">Class level</label>
+        <input id="class_level" name="class_level" type="text"
+               value="{{ header.class_level or '' }}">
+      </div>
+    </div>
+
+    <hr class="card-divider">
+
+    <h2 style="margin: 0 0 0.7rem;">Units</h2>
+    <div class="form-grid">
+      <div class="form-row" style="margin: 0;">
+        <label for="units_required">Required</label>
+        <input id="units_required" name="units_required" type="number" step="0.01"
+               value="{{ units.required if units.required is not none else '' }}">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="units_earned">Earned</label>
+        <input id="units_earned" name="units_earned" type="number" step="0.01"
+               value="{{ units.earned if units.earned is not none else '' }}">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="units_in_process">In progress</label>
+        <input id="units_in_process" name="units_in_process" type="number" step="0.01"
+               value="{{ units.in_process if units.in_process is not none else '' }}">
+      </div>
+      <div class="form-row" style="margin: 0;">
+        <label for="units_needs">Still needed</label>
+        <input id="units_needs" name="units_needs" type="number" step="0.01"
+               value="{{ units.needs if units.needs is not none else '' }}">
+      </div>
+    </div>
+
+    <hr class="card-divider">
+
+    <h2 style="margin: 0 0 0.35rem;">Requirements</h2>
+    <p class="muted" style="margin: 0 0 0.85rem;">
+      Adjust a requirement's status or “needs” text if the parse looks off.
+      Sub-groups can be marked met, in progress, or outstanding.
+    </p>
+
+    <div class="watch-stack" style="margin-top: 0;">
+      {% for section in data.sections %}
+      {% if section.title %}
+      {% set i = loop.index0 %}
+      <div class="tile panel{% if section.kind in ('major', 'minor') %} is-open{% endif %}"
+           data-panel="confirm-{{ i }}">
+        <button type="button" class="panel-toggle" aria-expanded="false">
+          <span class="panel-toggle-main">
+            <span class="panel-toggle-copy">
+              <h2>{{ section.title }}</h2>
+              <p class="panel-sub">
+                <span class="badge basic">{{ kind_labels.get(section.kind, "Requirement") }}</span>
+                {% if section.needs %}&middot; Needs {{ section.needs }}{% endif %}
+              </p>
+            </span>
+          </span>
+          <span class="panel-toggle-meta">
+            {% if section.status == "OK" %}<span class="badge open">Satisfied</span>
+            {% elif section.status == "NO" %}<span class="badge full">Outstanding</span>
+            {% elif section.status == "IP" %}<span class="badge checking">In progress</span>
+            {% endif %}
+          </span>
+        </button>
+        <div class="panel-body">
+          <div class="form-grid">
+            <div class="form-row" style="margin: 0;">
+              <label for="section_status_{{ i }}">Status</label>
+              <select id="section_status_{{ i }}" name="section_status_{{ i }}">
+                <option value="OK" {% if section.status == "OK" %}selected{% endif %}>Satisfied</option>
+                <option value="NO" {% if section.status == "NO" %}selected{% endif %}>Outstanding</option>
+                <option value="IP" {% if section.status == "IP" %}selected{% endif %}>In progress</option>
+                <option value="" {% if not section.status %}selected{% endif %}>No status</option>
+              </select>
+            </div>
+            <div class="form-row" style="margin: 0;">
+              <label for="section_needs_{{ i }}">Needs</label>
+              <input id="section_needs_{{ i }}" name="section_needs_{{ i }}" type="text"
+                     value="{{ section.needs or '' }}"
+                     placeholder="e.g. 2 COURSES">
+            </div>
+          </div>
+
+          {% if section.subrequirements %}
+          <div style="margin-top: 0.85rem; display: flex; flex-direction: column; gap: 0.55rem;">
+            {% for sub in section.subrequirements %}
+            {% set j = loop.index0 %}
+            <div style="border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.7rem 0.85rem;">
+              <strong style="font-size: 0.9rem;">{{ sub.title or ("Sub-group " ~ sub.number) }}</strong>
+              <div class="form-grid" style="margin-top: 0.55rem;">
+                <div class="form-row" style="margin: 0;">
+                  <label for="sub_state_{{ i }}_{{ j }}">State</label>
+                  <select id="sub_state_{{ i }}_{{ j }}" name="sub_state_{{ i }}_{{ j }}">
+                    <option value="met" {% if sub.met and not sub.in_progress %}selected{% endif %}>Met</option>
+                    <option value="in_progress" {% if sub.in_progress %}selected{% endif %}>In progress</option>
+                    <option value="outstanding" {% if not sub.met and not sub.in_progress %}selected{% endif %}>Outstanding</option>
+                  </select>
+                </div>
+                <div class="form-row" style="margin: 0;">
+                  <label for="sub_needs_{{ i }}_{{ j }}">Needs</label>
+                  <input id="sub_needs_{{ i }}_{{ j }}" name="sub_needs_{{ i }}_{{ j }}" type="text"
+                         value="{{ sub.needs or '' }}"
+                         placeholder="Optional">
+                </div>
+              </div>
+              {% if sub.select_from %}
+              <div style="display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.45rem;">
+                {% for token in sub.select_from %}<span class="badge basic">{{ token }}</span>{% endfor %}
+              </div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+
+    <hr class="card-divider">
+
+    <div class="btn-row" style="justify-content: space-between;">
+      <p class="form-hint" style="margin: 0; max-width: 28rem;">
+        Confirming saves this report to your account. You can edit overrides
+        again anytime from the Degree Status Planner.
+      </p>
+      <div class="btn-row">
+        <button type="submit" class="btn">
+          {% if is_edit %}Save changes{% else %}Confirm &amp; save{% endif %}
+        </button>
+      </div>
+    </div>
+  </form>
+
+  <div class="tile s12">
+    <form method="post" action="{{ url_for('degree_confirm_cancel') }}"
+          onsubmit="return confirm('{% if is_edit %}Discard your edits?{% else %}Discard this upload without saving?{% endif %}');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="btn-row" style="justify-content: space-between; align-items: center;">
+        <span class="muted">
+          {% if is_edit %}
+          Cancel returns to your saved report without applying edits.
+          {% else %}
+          Cancel discards the parse — nothing is saved until you confirm.
+          {% endif %}
+        </span>
+        <button type="submit" class="btn danger-ghost">
+          {% if is_edit %}Discard edits{% else %}Discard upload{% endif %}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

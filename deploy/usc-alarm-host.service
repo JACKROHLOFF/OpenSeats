@@ -1,0 +1,9 @@
+[Unit]
+Description=Run a server maintenance request from the app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/usc-alarm-host @DATA_DIR@/host-requests
+TimeoutStartSec=3600
+StandardOutput=append:/var/log/usc-alarm-host.log
+StandardError=inherit

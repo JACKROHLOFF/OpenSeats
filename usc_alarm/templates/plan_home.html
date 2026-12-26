@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}My plan — CoursePilot{% endblock %}
+
+{% block content %}
+{% set ws = workspace|default({}, true) %}
+{% set saved_plan_ready = latest_plan and latest_plan.status == 'complete' and not latest_plan.stale_at %}
+{% set course_plan_url = timeline_url|default('', true) or (url_for('plan_result', scenario_id=latest_plan.id) if saved_plan_ready else (url_for('plan_goal') if report else url_for('plan_home'))) %}
+{% set published_url = ws.get('next_term_url') or url_for('lookup') %}
+{% set show_programs_tool = not (hide_explore or hide_sub_programs) %}
+{% set show_graduate_tool = not (hide_explore or hide_sub_graduate) %}
+
+<div class="bento plan-home">
+  <section class="tile s12 plan-home-actions" aria-label="Plan shortcuts">
+    <div class="plan-home-options">
+      <a class="btn ghost small" href="{{ published_url }}">Find published classes</a>
+      {% if show_programs_tool %}
+      <a class="btn ghost small" href="{{ url_for('plan_programs') }}">Compare programs</a>
+      {% endif %}
+      {% if show_graduate_tool %}
+      <a class="btn ghost small" href="{{ url_for('plan_graduate') }}">Graduate preparation</a>
+      {% endif %}
+    </div>
+  </section>
+
+  {% include "partials/degree_report.html" %}
+
+  <section class="tile panel s12" id="build-course-plan" data-panel="build-course-plan">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <span class="panel-toggle-copy">
+          <h2>Build course plan</h2>
+          <span class="panel-sub">
+            {% if saved_plan_ready %}Open your saved term-by-term plan.
+            {% elif report %}Set a graduation target and build a term plan.
+            {% else %}Import a STARS report before building a plan.{% endif %}
+          </span>
+        </span>
+      </span>
+      <span class="panel-toggle-meta">
+        {% if saved_plan_ready %}<span class="badge open">Saved</span>
+        {% elif latest_plan %}<span class="badge checking">Refresh needed</span>
+        {% elif report %}<span class="badge basic">Ready</span>
+        {% else %}<span class="badge basic">Needs STARS</span>{% endif %}
+      </span>
+    </button>
+    <div class="panel-body">
+      <a class="btn{% if not report and not saved_plan_ready %} ghost{% endif %}" href="{{ course_plan_url }}">
+        {% if saved_plan_ready %}Open course plan
+        {% elif report %}Build course plan
+        {% else %}Import STARS first{% endif %}
+      </a>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+{% if report and summary %}
+<script>
+(function () {
+  var requirementSection = document.getElementById('requirements');
+  if (!requirementSection) return;
+
+  var filters = Array.prototype.slice.call(requirementSection.querySelectorAll('[data-requirement-filter]'));
+  var requirements = Array.prototype.slice.call(requirementSection.querySelectorAll('.degree-requirement'));
+  var summary = requirementSection.querySelector('.degree-filter-summary');
+  var empty = requirementSection.querySelector('.degree-filter-empty');
+
+  function setFilter(value) {
+    var visible = 0;
+    requirements.forEach(function (panel) {
+      var status = panel.getAttribute('data-requirement-status');
+      var show = value === 'all' || status === value
+        || (value === 'attention' && (status === 'NO' || status === 'IP'));
+      panel.hidden = !show;
+      if (show) visible += 1;
+    });
+    requirementSection.querySelectorAll('[data-degree-category]').forEach(function (category) {
+      var anyVisible = Array.prototype.some.call(
+        category.querySelectorAll('.degree-requirement'),
+        function (panel) { return !panel.hidden; }
+      );
+      category.hidden = !anyVisible;
+    });
+    filters.forEach(function (button) {
+      var active = button.getAttribute('data-requirement-filter') === value;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    summary.textContent = 'Showing ' + visible + ' of ' + requirements.length + ' requirements.';
+    empty.textContent = value === 'attention'
+      ? 'Nothing needs attention right now.'
+      : 'No requirements match this view.';
+    empty.hidden = visible !== 0;
+  }
+
+  filters.forEach(function (button) {
+    button.addEventListener('click', function () {
+      setFilter(button.getAttribute('data-requirement-filter'));
+    });
+  });
+
+  requirementSection.querySelectorAll('[data-requirement-action]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var shouldExpand = button.getAttribute('data-requirement-action') === 'expand';
+      requirements.forEach(function (panel) {
+        if (shouldExpand && panel.hidden) return;
+        panel.classList.toggle('is-open', shouldExpand);
+        var toggle = panel.querySelector(':scope > .panel-toggle');
+        if (toggle) toggle.setAttribute('aria-expanded', shouldExpand ? 'true' : 'false');
+        var body = panel.querySelector(':scope > .panel-body');
+        if (body) {
+          body.setAttribute('aria-hidden', shouldExpand ? 'false' : 'true');
+          if ('inert' in body) body.inert = !shouldExpand;
+        }
+      });
+    });
+  });
+
+  setFilter('attention');
+})();
+</script>
+{% endif %}
+{% endblock %}
