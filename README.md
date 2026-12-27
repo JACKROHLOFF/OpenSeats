@@ -70,4 +70,4 @@ The tests make no network requests. `tests/live_alarm_check.py` does, and only r
 
 ---
 
-Independent of USC. It does not register you for classes, and an advisor should confirm any plan. Professor ratings come from Rate My Professors, which has no official public API. No license has been chosen yet.
+Independent of USC. It does not register you for classes, and an advisor should confirm any plan. Professor ratings come from Rate My Professors, which has no official public API.
