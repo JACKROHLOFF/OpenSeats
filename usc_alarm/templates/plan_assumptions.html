@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Review plan assumptions — CoursePilot{% endblock %}
+{% block title %}Review plan assumptions — OpenSeats{% endblock %}
 
 {% block content %}
 <div class="plan-flow">
@@ -11,7 +11,7 @@
 
   <section class="tile plan-flow-card" aria-labelledby="assumptions-title">
     <p class="tile-kicker">Step 3 of 3</p>
-    <h1 class="plan-flow-title" id="assumptions-title">Here is what CoursePilot can — and cannot — verify.</h1>
+    <h1 class="plan-flow-title" id="assumptions-title">Here is what OpenSeats can — and cannot — verify.</h1>
     <p class="muted plan-flow-intro">
       Schedule evidence is gathered automatically from USC’s published schedule.
       Catalogue requirements still need a saved page for your exact STARS year
@@ -95,7 +95,7 @@
         </div>
         <p class="form-hint">
           A trailing <span class="mono">returnto=</span> on the URL is fine.
-          CoursePilot never keeps the HTML file after import.
+          OpenSeats never keeps the HTML file after import.
         </p>
       </form>
     </section>
@@ -125,7 +125,7 @@
     <div class="notice warn plan-assumption-warning">
       <div>
         <strong>{{ blockers | length }} planning item{{ 's' if blockers | length != 1 }} cannot be mapped to a specific course yet.</strong>
-        CoursePilot will keep visible placeholders instead of inventing an answer. The resulting plan is a draft for advisor verification.
+        OpenSeats will keep visible placeholders instead of inventing an answer. The resulting plan is a draft for advisor verification.
       </div>
     </div>
     {% endif %}

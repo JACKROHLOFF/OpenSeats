@@ -1,6 +1,6 @@
 """USC catalogue metadata and offline-import support.
 
-CoursePilot never contacts catalogue.usc.edu. The catalogue sits behind an
+OpenSeats never contacts catalogue.usc.edu. The catalogue sits behind an
 AWS WAF challenge and USC's robots policy disallows its AJAX/search routes, so
 operators save official pages in a browser and import compact parsed records
 offline. The current catalogue year is the newest one imported (or the

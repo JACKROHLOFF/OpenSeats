@@ -1488,6 +1488,7 @@ class TestWatchRoutes(WebTestCase):
         self.assertEqual(len(self.storage.list_watches_for_user(user.id)), 1)
 
     def test_dashboard_groups_by_class(self):
+        self.storage.set_setting("hide_ratings", "0")
         user = self.storage.get_user_by_username("alice")
         self.storage.add_watch(
             user.id,
@@ -2618,7 +2619,7 @@ class TestRootPortal(WebTestCase):
     def test_root_tab_root_only(self):
         response = self.client.get("/root")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Server controls", response.data)
+        self.assertIn(b"Update OpenSeats", response.data)
         self.assertIn(b"Update package", response.data)
         self.assertIn(b"File browser", response.data)
         self.assertIn(b"Memory", response.data)
@@ -2635,7 +2636,7 @@ class TestRootPortal(WebTestCase):
         self.assertIn(b"Reclaim controls", response.data)
         self.assertIn(b"Full trim", response.data)
         self.assertIn(b"Python GC", response.data)
-        self.assertIn(b'data-panel="root-update"', response.data)
+        self.assertIn(b'id="app-update"', response.data)
         self.assertIn(b"panel-stack", response.data)
         self.assertNotIn(b"Always open", response.data)
         self.assertNotIn(b"is-pinned", response.data)
@@ -3410,15 +3411,17 @@ class TestAccountWorkspace(WebTestCase):
 
     def test_root_page_is_grouped_and_collapsed(self):
         html = self.client.get("/root").get_data(as_text=True)
-        groups = re.findall(r'<h2 class="root-group">([^<]+)</h2>', html)
-        self.assertEqual(groups, ["Everyday", "Updates", "Server &amp; tools"])
-        ids = re.findall(r'<div class="tile panel[^"]*" id="([a-z-]+)"', html)
-        self.assertEqual(ids, ["alerts", "accounts", "catalogue-import", "app-update",
-                               "server", "memory", "tabs", "files", "events"])
-        # Nothing starts open on a quiet day; status links point at real cards.
+        cards = re.findall(r'<section class="tile root-card" id="([a-z-]+)"', html)
+        self.assertEqual(cards, ["alerts", "accounts", "features", "app-update"])
+        # Everything rarely needed sits folded inside Advanced.
+        everyday, advanced = html.split('id="advanced">')
+        ids = re.findall(r'<div class="tile panel[^"]*" id="([a-z-]+)"', advanced)
+        self.assertEqual(ids, ["server", "memory", "files", "catalogue-import", "events"])
+        self.assertNotIn("tile panel", everyday)
         self.assertNotIn("tile panel is-open", html)
-        for target in re.findall(r'<li><a href="#([a-z-]+)">', html):
-            self.assertIn(target, ids)
+        # Browsing files keeps Advanced open.
+        browsing = self.client.get("/root?path=data").get_data(as_text=True)
+        self.assertIn('id="advanced" open>', browsing)
         # Each duplicate control now lives in exactly one place.
         self.assertEqual(html.count('value="purge-logs"'), 1)
         self.assertEqual(html.count('value="vacuum"'), 1)
@@ -3438,7 +3441,7 @@ class TestAccountWorkspace(WebTestCase):
         self.post("/root/accounts/open", data={"user_id": str(bob.id)})
         response = self.client.get("/root")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Server controls", response.data)
+        self.assertIn(b"Update OpenSeats", response.data)
         self.assertIn(b"Viewing bob", response.data)
 
     def test_extension_session_stays_on_root_login(self):

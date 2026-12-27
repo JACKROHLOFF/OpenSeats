@@ -449,6 +449,8 @@ class PlannerWebTest(unittest.TestCase):
         return self.post("/plan/assumptions", follow_redirects=True)
 
     def test_plan_home_and_guided_flow(self):
+        self.storage.set_setting("hide_explore", "0")
+        self.storage.set_setting("hide_sub_graduate", "0")
         home = self.client.get("/plan")
         self.assertEqual(home.status_code, 200)
         self.assertIn(b"Explore your report", home.data)
@@ -570,7 +572,7 @@ class PlannerWebTest(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Here is what CoursePilot can", response.data)
+        self.assertIn(b"Here is what OpenSeats can", response.data)
         self.assertIn(b"Build my plan", response.data)
 
     def test_web_planner_uses_only_matching_imported_prerequisite_records(self):

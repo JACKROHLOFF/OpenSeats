@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Entry point for CoursePilot (USC seat alarms + degree planning)."""
+"""Entry point for OpenSeats (USC seat alarms + degree planning)."""
 
 from __future__ import annotations
 

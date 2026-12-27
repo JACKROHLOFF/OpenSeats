@@ -142,7 +142,7 @@ def _ntfy_header_text(value: str) -> str:
     before last_checked updated — priority watches looked frozen for hours.
     """
     cleaned = value.encode("latin-1", "ignore").decode("latin-1").strip()
-    return cleaned or "CoursePilot alert"
+    return cleaned or "OpenSeats alert"
 
 
 class Notifier:
@@ -264,7 +264,7 @@ class Notifier:
 
     def send_test(self) -> NotifyResult:
         return self._publish(
-            "CoursePilot test",
+            "OpenSeats test",
             "Notifications are working. You'll be alerted when a watched seat opens.",
             priority="default",
             tags="white_check_mark",
@@ -358,64 +358,64 @@ class EmailNotifier:
 
     def send_test(self) -> NotifyResult:
         return self._send(
-            "CoursePilot test",
+            "OpenSeats test",
             "Email alerts are working. You'll be notified when a watched seat opens.",
         )
 
     def send_verification_code(self, code: str, minutes_valid: int) -> NotifyResult:
         return self._send(
-            f"CoursePilot verification code: {code}",
+            f"OpenSeats verification code: {code}",
             f"Your verification code is: {code}\n\n"
-            f"Enter it in CoursePilot to confirm this email address. "
+            f"Enter it in OpenSeats to confirm this email address. "
             f"The code expires in {minutes_valid} minutes.\n\n"
             "If you didn't request this, you can ignore this email.",
         )
 
     def send_account_approved(self, username: str) -> NotifyResult:
         return self._send(
-            "CoursePilot account approved",
+            "OpenSeats account approved",
             f"Hi {username},\n\n"
-            "Your CoursePilot account has been approved. "
+            "Your OpenSeats account has been approved. "
             "You can sign in and start watching sections.\n\n"
-            "— CoursePilot",
+            "— OpenSeats",
         )
 
     def send_account_rejected(self, username: str, note: str = "") -> NotifyResult:
         body = (
             f"Hi {username},\n\n"
-            "Your request for a CoursePilot account was not approved.\n"
+            "Your request for a OpenSeats account was not approved.\n"
         )
         if note.strip():
             body += f"\nMessage from the admin:\n{note.strip()}\n"
-        body += "\n— CoursePilot"
-        return self._send("CoursePilot account not approved", body)
+        body += "\n— OpenSeats"
+        return self._send("OpenSeats account not approved", body)
 
     def send_account_info_request(
         self, username: str, note: str
     ) -> NotifyResult:
         return self._send(
-            "CoursePilot: more information needed",
+            "OpenSeats: more information needed",
             f"Hi {username},\n\n"
-            "An admin reviewed your CoursePilot account request and needs "
+            "An admin reviewed your OpenSeats account request and needs "
             "a bit more information before approving it.\n\n"
             f"{note.strip()}\n\n"
             "Reply to this email with the details, or contact the person who "
             "shared access with you.\n\n"
-            "— CoursePilot",
+            "— OpenSeats",
         )
 
     def send_invite(
         self, invite_url: str, invited_by: str, days_valid: int
     ) -> NotifyResult:
         return self._send(
-            "You're invited to CoursePilot",
-            f"{invited_by} invited you to CoursePilot — get a phone or "
+            "You're invited to OpenSeats",
+            f"{invited_by} invited you to OpenSeats — get a phone or "
             "email alert the moment a seat opens in a watched USC section.\n\n"
             "Create your account with this link (your account is approved "
             "automatically):\n\n"
             f"{invite_url}\n\n"
             f"The link works once and expires in {days_valid} days.\n\n"
-            "— CoursePilot",
+            "— OpenSeats",
         )
 
 

@@ -210,7 +210,7 @@ NOT_FOUND_PAGE = (
     '<meta name="viewport" content="width=device-width,initial-scale=1">'
     "<title>Page not found</title>"
     '<p style="font:16px/1.5 system-ui,sans-serif;margin:4rem auto;max-width:28rem;padding:0 1rem">'
-    'That page doesn\'t exist. <a href="/">Go to CoursePilot</a></p>'
+    'That page doesn\'t exist. <a href="/">Go to OpenSeats</a></p>'
 )
 COMPRESSIBLE_MIMETYPES = frozenset({
     "text/html", "text/css", "text/plain", "text/csv",
@@ -256,6 +256,7 @@ def create_app(
 
     # Start polling immediately so alarms fire even if nobody visits the UI.
     if start_poller:
+        updater.restore_degree_page(Path(app.storage.db_path).parent)
         server_host.prepare(Path(app.storage.db_path).parent)
         hide_sched = app.storage.get_setting("hide_schedule", "0") == "1"
         hide_alerts = app.storage.get_setting("hide_sub_seat_alerts", "0") == "1"
@@ -424,9 +425,17 @@ def create_app(
         )
         return False
 
+    def ratings_shown() -> bool:
+        return app.storage.get_setting("hide_ratings", "0") != "1"
+
     def client_ip() -> str:
-        # ProxyFix sets this from the proxy when FORCE_HTTPS is on.
-        return request.remote_addr or "unknown"
+        # Only the address our own proxy appended can be trusted; anything
+        # before it in X-Forwarded-For is typed in by the visitor.
+        address = request.remote_addr or "unknown"
+        if address in ("127.0.0.1", "::1"):
+            forwarded = request.headers.get("X-Forwarded-For", "")
+            address = forwarded.rsplit(",", 1)[-1].strip() or address
+        return address
 
     def send_verification_email(user, quiet_on_cooldown: bool = False) -> bool:
         """Issue an OTP and email it. Returns True when the email went out."""
@@ -513,7 +522,7 @@ def create_app(
                         {
                             "ok": False,
                             "error": "invalid_csrf",
-                            "message": "The CoursePilot connection expired. Reconnect and try again.",
+                            "message": "The OpenSeats connection expired. Reconnect and try again.",
                         },
                         400,
                     )
@@ -598,7 +607,7 @@ def create_app(
         message = (
             app.storage.get_setting("maintenance_message", "") or ""
         ).strip() or (
-            "CoursePilot is briefly offline for maintenance. "
+            "OpenSeats is briefly offline for maintenance. "
             "Please try again in a few minutes."
         )
         if user is None:
@@ -651,6 +660,8 @@ def create_app(
             "hide_schedule": app.storage.get_setting("hide_schedule", "0") == "1",
             "hide_sub_find_classes": app.storage.get_setting("hide_sub_find_classes", "0") == "1",
             "hide_sub_seat_alerts": app.storage.get_setting("hide_sub_seat_alerts", "0") == "1",
+            "hide_ratings": app.storage.get_setting("hide_ratings", "0") == "1",
+            "hide_extension": app.storage.get_setting("hide_extension", "0") == "1",
         }
 
     @app.errorhandler(403)
@@ -930,7 +941,7 @@ def create_app(
                 app.rmp_client.cached_professor,
             )
             for w in watches
-        }
+        } if ratings_shown() else {}
         return render_template(
             "dashboard.html",
             watches=watches,
@@ -1010,7 +1021,7 @@ def create_app(
 
     @app.route("/api/extension/session")
     def extension_session():
-        """Describe the website login currently shared with CoursePilot.
+        """Describe the website login currently shared with OpenSeats.
 
         The CSRF token is useful only with this same signed-in cookie and is
         never made readable to arbitrary web origins.
@@ -1023,7 +1034,7 @@ def create_app(
                     "ok": False,
                     "connected": False,
                     "login_url": url_for("login", next="/"),
-                    "message": "Sign in to CoursePilot to connect the extension.",
+                    "message": "Sign in to OpenSeats to connect the extension.",
                 },
                 401,
             )
@@ -1064,7 +1075,7 @@ def create_app(
                     "ok": False,
                     "connected": False,
                     "error": "authentication_required",
-                    "message": "Sign in to CoursePilot, then reconnect the extension.",
+                    "message": "Sign in to OpenSeats, then reconnect the extension.",
                 },
                 401,
             )
@@ -1111,7 +1122,7 @@ def create_app(
                     "ok": False,
                     "connected": False,
                     "error": "authentication_required",
-                    "message": "Sign in to CoursePilot, then reconnect the extension.",
+                    "message": "Sign in to OpenSeats, then reconnect the extension.",
                 },
                 401,
             )
@@ -1312,7 +1323,7 @@ def create_app(
                     "ok": False,
                     "connected": False,
                     "error": "authentication_required",
-                    "message": "Sign in to CoursePilot, then reconnect the extension.",
+                    "message": "Sign in to OpenSeats, then reconnect the extension.",
                 },
                 401,
             )
@@ -1480,6 +1491,8 @@ def create_app(
                 )
                 plan_profile = app.storage.get_plan_profile(current_user().id) or {}
                 section_preferences = plan_profile.get("preferences") or {}
+                if app.storage.get_setting("hide_plan", "0") == "1":
+                    section_preferences = {}
                 ranked_sections = rank_published_sections(
                     sections, section_preferences
                 )
@@ -1487,7 +1500,7 @@ def create_app(
                 section_insights = {
                     row.section.section_id: row for row in ranked_sections
                 }
-                for section in sections:
+                for section in sections if ratings_shown() else ():
                     instructor_research[section.section_id] = (
                         instructor_rating_rows(
                             section.instructors,
@@ -3570,6 +3583,9 @@ def create_app(
             "hide_schedule": settings.get("hide_schedule", "0") == "1",
             "hide_sub_find_classes": settings.get("hide_sub_find_classes", "0") == "1",
             "hide_sub_seat_alerts": settings.get("hide_sub_seat_alerts", "0") == "1",
+            "hide_ratings": settings.get("hide_ratings", "0") == "1",
+            "hide_extension": settings.get("hide_extension", "0") == "1",
+            "advanced_open": "path" in request.args,
             "user_count": app.storage.count_users(),
             "watch_counts": app.storage.count_watches(),
             "tracked_sections": app.storage.count_tracked_sections(),
@@ -3796,7 +3812,7 @@ def create_app(
             sqlite3.Error,
             ValueError,
         ) as exc:
-            message = str(exc).strip() or "CoursePilot could not import this page."
+            message = str(exc).strip() or "OpenSeats could not import this page."
             message = re.sub(r"[\x00-\x1f\x7f]+", " ", message)[:400]
             try:
                 app.storage.log_event(
@@ -4107,6 +4123,34 @@ def create_app(
                 if required else "Account approval turned off.",
                 "success",
             )
+            return redirect(url_for("root_portal"))
+
+        if action == "features":
+            shown = set(request.form.getlist("show"))
+            alarms, search = "alarms" in shown, "search" in shown
+            programs, graduate = "programs" in shown, "graduate" in shown
+            for key, visible in {
+                "hide_schedule": alarms or search,
+                "hide_sub_seat_alerts": alarms,
+                "hide_sub_find_classes": search,
+                "hide_ratings": "ratings" in shown,
+                "hide_extension": "extension" in shown,
+                "hide_plan": "plan" in shown,
+                "hide_explore": programs or graduate,
+                "hide_sub_programs": programs,
+                "hide_sub_graduate": graduate,
+            }.items():
+                app.storage.set_setting(key, "0" if visible else "1")
+            if not alarms:
+                app.poller.stop()
+            elif start_poller:
+                app.poller.start()
+            app.storage.log_event(
+                "info", "root",
+                "Features shown: " + (", ".join(sorted(shown)) or "none"),
+                user_id=user.id, username=user.username,
+            )
+            flash("Features saved.", "success")
             return redirect(url_for("root_portal"))
 
         if action == "hide_plan":

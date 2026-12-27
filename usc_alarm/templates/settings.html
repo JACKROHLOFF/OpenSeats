@@ -1,15 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Account — CoursePilot{% endblock %}
+{% block title %}Account — OpenSeats{% endblock %}
 {% block content %}
 <div class="bento">
   <div class="tile cardinal s12" style="padding-top: 0.95rem; padding-bottom: 0.95rem;">
-    <p class="tile-kicker" style="margin-bottom: 0.1rem;">Account</p>
-    <h1 class="hero-title" style="font-size: 1.3rem;">CoursePilot settings</h1>
-    <p class="hero-sub muted" style="margin-top: 0.35rem; max-width: 52ch;">
-      Seat alerts and your website account live here. Brightspace companion toggles stay in the extension toolbar popup.
-    </p>
+    <h1 class="hero-title" style="font-size: 1.3rem;">Account</h1>
   </div>
 
+  {% if not hide_extension %}
   <div class="tile s12">
     <div class="channel-head">
       <div class="channel-icon cardinal">
@@ -51,6 +48,7 @@
       Brightspace display, course tools, search, and privacy controls are only available in the CoursePilot extension popup (toolbar icon). This page is the suite home for seat alerts and account delivery.
     </p>
   </div>
+  {% endif %}
 
   <div class="tile s12 capacity-bar">
     <div class="channel-head" style="margin-bottom: 0; flex: 1; min-width: 0;">

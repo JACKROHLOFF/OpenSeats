@@ -4,14 +4,14 @@ A website that watches full USC classes and tells you when a seat opens, so you 
 
 Status: Active. Self-hosted.
 
-<!-- Screenshot: the seat alerts page with three or four watched sections, at least one showing "Open". Use a test account with a made-up username. Save it as docs/alerts.png and replace this comment with ![Watched sections and their seat counts](docs/alerts.png) -->
+![Watched sections with seat counts, one of them open. Sample data.](docs/alerts.png)
 
 ## What it does
 
 - Search a class, pick the sections you want, and get a phone or email alert when a seat opens.
 - Get told when USC adds a new section to a class, even one with nothing posted yet.
 - Get told when a section stops needing D-clearance (department permission to enroll).
-- Upload a STARS degree report to see which requirements are left and plan the remaining terms.
+- Optionally, upload a STARS degree report to see which requirements are left and plan the remaining terms.
 - Run it for a group: accounts, invitations, approvals and limits are built in.
 
 ## How it works
@@ -31,8 +31,6 @@ Python, Flask and SQLite. Pages are rendered on the server with one stylesheet a
 - **One process.** The website and the background loop run together, so there is no queue or separate worker to manage.
 - **The planner says what it can't verify** and leaves a placeholder instead of guessing.
 
-The interface and some internal names still say CoursePilot, the project's earlier name.
-
 ## Run locally
 
 You need Python 3.11 or newer.
@@ -45,7 +43,9 @@ HOST=127.0.0.1 .venv/bin/python run.py
 
 Open http://127.0.0.1:8080 and register. **The first account becomes the administrator**, so create it before anyone else can reach the site.
 
-For phone alerts, add an ntfy topic on the Account page. Anyone who knows the topic's name can read it, so pick one that is hard to guess. For email, add a Gmail app password on the Admin page.
+A new site shows only alarms and class search. The administrator can turn on the degree planner, program comparison and professor ratings on the Root page, under Features.
+
+For phone alerts, add an ntfy topic on the Account page. Anyone who knows the topic's name can read it, so pick one that is hard to guess. For email, add a Gmail app password on the accounts page, linked from Root.
 
 | Variable | Default | Use |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ For phone alerts, add an ntfy topic on the Account page. Anyone who knows the to
 | `FORCE_HTTPS` | off | Set to `1` behind an HTTPS proxy on the same machine |
 | `FLASK_SECRET_KEY` | created in `data/` | Session signing key |
 
-On a public server, set `FORCE_HTTPS=1`; without it, every visitor shares one login limit. `deploy/` holds an optional helper that runs as root so the site can install system updates. Leave it out if you don't need it.
+On a public server, use HTTPS and set `FORCE_HTTPS=1` so sign-in cookies are never sent unencrypted. `deploy/` holds an optional helper that runs as root so the site can install system updates. Leave it out if you don't need it.
 
 ## Contributing
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# CoursePilot server maintenance helper. Runs as root.
+# OpenSeats server maintenance helper. Runs as root.
 #
 # Installed once to /usr/local/sbin/usc-alarm-host by the command on the Root
 # page, and started by usc-alarm-host.path whenever the app drops a request

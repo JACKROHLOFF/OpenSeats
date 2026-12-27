@@ -676,6 +676,30 @@ def rollback_from_backup(
     return InstallResult(True, msg, restart_scheduled=restart)
 
 
+DEGREE_PAGE = Path("usc_alarm/templates/partials/degree_report.html")
+DEGREE_PAGE_STAND_IN = "stand-in-degree-page"
+
+
+def restore_degree_page(data_dir: Path, app_root: Path | None = None) -> bool:
+    """Put the server's own degree report page back after an update.
+
+    Packages built without that page carry a stand-in. Installing replaces the
+    whole usc_alarm folder, so the original is taken from the install backup.
+    """
+    current = (app_root or get_app_root()) / DEGREE_PAGE
+    original = backup_path(data_dir) / DEGREE_PAGE
+    try:
+        if DEGREE_PAGE_STAND_IN not in current.read_text(encoding="utf-8"):
+            return False
+        text = original.read_text(encoding="utf-8")
+        if DEGREE_PAGE_STAND_IN in text:
+            return False
+        current.write_text(text, encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
 def staged_info(data_dir: Path) -> PackageInfo | None:
     """Return info about the currently staged package, if any."""
     stage = staging_path(data_dir)

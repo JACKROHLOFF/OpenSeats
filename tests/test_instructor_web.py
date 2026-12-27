@@ -127,6 +127,7 @@ class InstructorWebTest(unittest.TestCase):
         return self.client.post(url, data=values, **kwargs)
 
     def test_lookup_shows_cached_ratings_automatically(self) -> None:
+        self.storage.set_setting("hide_ratings", "0")
         response = self.client.get(
             "/lookup?term_code=20263&course_code=ECON-351"
         )

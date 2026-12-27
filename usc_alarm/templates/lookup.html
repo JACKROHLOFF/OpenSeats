@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Find USC classes — CoursePilot{% endblock %}
+{% block title %}Find USC classes — OpenSeats{% endblock %}
 {% block content %}
 {% macro new_section_button(label='Alert me to new sections') %}
   {% set cw_id = course_watch_map.get((term_code, course_code)) %}
@@ -23,12 +23,10 @@
 
 <div class="bento">
   <div class="tile cardinal s4">
-    <p class="tile-kicker">Schedule · Find classes</p>
     <h1 class="hero-title" style="font-size: 1.35rem;">Find your section</h1>
     <p class="hero-sub muted">
-      Search by course, then narrow with a section number or professor name
-      &mdash; any part of the name, in any order. Instructor ratings from
-      Rate My Professors appear automatically next to each section.
+      Search by course, then narrow with a section number or professor name.{% if not hide_ratings %}
+      Ratings from Rate My Professors appear next to each section.{% endif %}
     </p>
     {% if from_plan_url %}
     <div style="margin-top: .9rem;"><a class="btn cardinal-ghost small" href="{{ from_plan_url }}">Back to term plan</a></div>
@@ -65,7 +63,7 @@
         <div class="form-row" style="margin: 0;">
           <label for="instructor_query">Professor <span class="muted">(optional)</span></label>
           <input id="instructor_query" name="instructor_query"
-                 placeholder="e.g. Example or Lee Example"
+                 placeholder="e.g. Smith or Jane Smith"
                  value="{{ instructor_query }}">
         </div>
         <div class="form-row" style="margin: 0;">

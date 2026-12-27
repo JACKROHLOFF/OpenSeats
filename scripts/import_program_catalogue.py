@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import one browser-saved USC program page into CoursePilot.
+"""Import one browser-saved USC program page into OpenSeats.
 
 This bounded operator command performs no network access. It accepts one
 explicit ``preview_program.php`` page, validates its official USC source URL,
@@ -214,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Import one browser-saved official USC preview_program page into "
-            "CoursePilot's local program cache. No network requests are made."
+            "OpenSeats's local program cache. No network requests are made."
         )
     )
     parser.add_argument("html_file", type=Path, help="saved program HTML file")

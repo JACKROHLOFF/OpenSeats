@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Choose {{ term_label }} sections — CoursePilot{% endblock %}
+{% block title %}Choose {{ term_label }} sections — OpenSeats{% endblock %}
 
 {% block content %}
 <div class="bento plan-sections-page">
@@ -8,7 +8,7 @@
     <h1 class="hero-title">Build your {{ term_label }} watch list.</h1>
     <p class="hero-sub muted">
       These are real sections currently returned by USC for the
-      <strong>{{ scenario_label }}</strong> plan. CoursePilot keeps every row
+      <strong>{{ scenario_label }}</strong> plan. OpenSeats keeps every row
       visible, with instructor ratings from Rate My Professors.
     </p>
     <div class="btn-row">
@@ -21,7 +21,7 @@
     <p class="tile-kicker">Seat alarms</p>
     <div class="plan-stat-pair"><strong>{{ current_watch_count }}</strong><span>watched now</span></div>
     <div class="plan-stat-pair"><strong>{{ watch_limit if watch_limit is not none else '∞' }}</strong><span>account limit</span></div>
-    <p>This creates CoursePilot seat watches. It does not register you at USC.</p>
+    <p>This creates OpenSeats seat watches. It does not register you at USC.</p>
   </aside>
 
   {% if plan.stale_at %}
@@ -131,7 +131,7 @@
         <span>I understand that TBA or structurally unknown meetings cannot be fully checked for time conflicts.</span>
       </label>
       <p class="form-hint">
-        USC link codes and component types are shown, but CoursePilot does not
+        USC link codes and component types are shown, but OpenSeats does not
         infer which lecture, discussion, or lab combinations USC requires.
         Verify the complete linked set before registration.
       </p>
@@ -141,8 +141,8 @@
   </form>
 
   <aside class="tile goldsoft s12 confidence-note">
-    <strong>Professor scores are private snapshots, not live CoursePilot data.</strong>
-    <span>If you save an RMP score, CoursePilot displays your saved number as a link to the profile. It does not scrape ratings or reviews. Published USC data can change, so the server rechecks every selected section before saving.</span>
+    <strong>Professor scores are private snapshots, not live OpenSeats data.</strong>
+    <span>If you save an RMP score, OpenSeats displays your saved number as a link to the profile. It does not scrape ratings or reviews. Published USC data can change, so the server rechecks every selected section before saving.</span>
   </aside>
 </div>
 {% endblock %}

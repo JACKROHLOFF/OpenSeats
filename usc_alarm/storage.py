@@ -107,14 +107,23 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "approval_required": "0",
     "maintenance_mode": "0",
     "maintenance_message": "",
-    "hide_plan": "0",
-    "hide_explore": "0",
-    "hide_sub_programs": "0",
-    "hide_sub_graduate": "0",
-    "hide_schedule": "0",
-    "hide_sub_find_classes": "0",
-    "hide_sub_seat_alerts": "0",
 }
+
+# What people see out of the box: alarms and the class search that feeds them.
+# Everything else starts hidden; the Root page turns it back on.
+DEFAULT_VISIBILITY: dict[str, str] = {
+    "hide_schedule": "0",
+    "hide_sub_seat_alerts": "0",
+    "hide_sub_find_classes": "0",
+    "hide_ratings": "1",
+    "hide_extension": "1",
+    "hide_plan": "1",
+    "hide_explore": "1",
+    "hide_sub_programs": "1",
+    "hide_sub_graduate": "1",
+}
+# Set once these defaults are applied, so later choices on the Root page stick.
+VISIBILITY_MARKER = "alarms_only_defaults"
 
 
 def utc_now() -> str:
@@ -867,6 +876,15 @@ class Storage:
                 conn.execute(
                     "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
                     (key, value),
+                )
+            applied = conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')",
+                (VISIBILITY_MARKER,),
+            ).rowcount
+            if applied:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    DEFAULT_VISIBILITY.items(),
                 )
             self._migrate_schema(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

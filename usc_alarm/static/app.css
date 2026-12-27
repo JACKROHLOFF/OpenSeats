@@ -162,9 +162,14 @@ h1, h2, h3 { line-height: 1.25; }
   text-decoration: none;
   font-size: 0.88rem;
   font-weight: 600;
-  padding: 0.38rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 0.85rem;
   border-radius: 999px;
 }
+.nav-tile a:focus-visible, .nav-tile button:focus-visible { outline: 3px solid var(--cardinal); outline-offset: 2px; }
 .nav-tile a:hover { background: var(--neutral-bg); }
 .nav-tile a.active { background: var(--cardinal); color: #fff; }
 .nav-spacer { flex: 1; }
@@ -199,33 +204,6 @@ button.linklike {
   cursor: pointer;
 }
 button.linklike:hover { background: var(--neutral-bg); color: var(--text); }
-
-/* ================= sub-nav (in-tab sections) ================= */
-.subnav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.15rem 0.35rem;
-}
-.subnav-label {
-  margin-right: 0.35rem;
-  color: var(--text);
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.subnav a {
-  color: var(--muted);
-  text-decoration: none;
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
-}
-.subnav a:hover { background: var(--neutral-bg); color: var(--text); }
-.subnav a.active { background: var(--cardinal-soft); color: var(--cardinal); }
 
 /* ================= stats ================= */
 .stat .value {
@@ -1111,6 +1089,7 @@ td.account-actions form { margin: 0; }
 }
 .tile.panel > .panel-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   margin-top: 0;
   padding-top: 0;
@@ -1952,7 +1931,7 @@ td.account-actions form { margin: 0; }
 
 }
 @media print {
-  .topbar, .subnav, .footer-tile, .plan-result-actions, .plan-scenario-bar, .timeline-heading .btn, .plan-check-toggle, .plan-stale-notice .btn, .plan-check-body .btn, .plan-page-footer-actions { display: none !important; }
+  .topbar, .footer-tile, .plan-result-actions, .plan-scenario-bar, .timeline-heading .btn, .plan-check-toggle, .plan-stale-notice .btn, .plan-check-body .btn, .plan-page-footer-actions { display: none !important; }
   body { background: #fff; }
   .shell { max-width: none; padding: 0; }
   .tile, .semester-card { box-shadow: none; break-inside: avoid; }
@@ -2060,6 +2039,8 @@ td.account-actions form { margin: 0; }
   .shell { padding: 8px; gap: 8px; }
   .bento { gap: 8px; }
   .s2, .s3, .s4, .s5 { grid-column: span 6; }
+  .tile.cardinal { grid-column: span 12; }
+  .stat.s2 { grid-column: span 4; }
   .tile, .card { padding: 0.9rem 0.9rem; }
   td, th { padding: 0.45rem 0.4rem; }
   .hide-sm { display: none; }
@@ -2077,8 +2058,6 @@ td.account-actions form { margin: 0; }
     border-top: 1px solid var(--line);
   }
   .nav-user { margin-left: auto; align-self: center; }
-  .subnav { overflow-x: auto; flex-wrap: nowrap; }
-  .subnav a { flex-shrink: 0; }
   .capacity-bar { align-items: stretch; }
   .capacity-bar-form input[type="number"] { flex: 1; }
   td.actions form {

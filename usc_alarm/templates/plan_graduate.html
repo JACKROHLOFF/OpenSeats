@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Graduate-school readiness — CoursePilot{% endblock %}
+{% block title %}Graduate-school readiness — OpenSeats{% endblock %}
 
 {% block content %}
 <div class="bento">
   <section class="tile cardinal s5">
     <p class="tile-kicker">Explore · Graduate goal</p>
     <h1 class="hero-title">Prepare for a master’s without pretending to predict admission.</h1>
-    <p class="hero-sub muted">Add one graduate goal to your CoursePilot plan, then compare required coursework and recommended preparation separately. USC and the graduate program remain the authority.</p>
+    <p class="hero-sub muted">Add one graduate goal to your OpenSeats plan, then compare required coursework and recommended preparation separately. USC and the graduate program remain the authority.</p>
   </section>
   <section class="tile s7 graduate-form-card">
     <form method="post" action="{{ url_for('plan_graduate') }}">
@@ -20,7 +20,7 @@
       <div class="form-row">
         <label for="required-courses">Published prerequisite courses</label>
         <textarea id="required-courses" name="required_courses" rows="3" placeholder="One per line or comma-separated: MATH 225, ECON 303">{{ form.required_courses }}</textarea>
-        <p class="form-hint">Copy these from the official program page. Entries are normalized to USC codes like MATH 225. CoursePilot does not scrape or invent admissions requirements.</p>
+        <p class="form-hint">Copy these from the official program page. Entries are normalized to USC codes like MATH 225. OpenSeats does not scrape or invent admissions requirements.</p>
       </div>
       <div class="form-row">
         <label for="recommended-courses">Recommended preparation</label>
@@ -56,7 +56,7 @@
         {% if not result.recommended.completed and not result.recommended.planned and not result.recommended.gaps %}<p class="muted">No recommended course codes entered.</p>{% endif %}
       </section>
       <section>
-        <h3>What CoursePilot verified</h3>
+        <h3>What OpenSeats verified</h3>
         <div class="readiness-row current"><strong>Course-code presence</strong><span>Compared with STARS and the selected current plan</span></div>
         <div class="readiness-row gap"><strong>Equivalency and grades</strong><span>Graduate program review required</span></div>
       </section>

@@ -1,7 +1,7 @@
 """Bounded Schedule of Classes observations for planner evidence.
 
 The CLI and the My plan Review step share this module. Lookups are always an
-explicit course×term product with hard caps so CoursePilot never crawls USC.
+explicit course×term product with hard caps so OpenSeats never crawls USC.
 """
 
 from __future__ import annotations

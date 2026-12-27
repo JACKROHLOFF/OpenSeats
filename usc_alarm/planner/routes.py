@@ -1,4 +1,4 @@
-"""Student-facing routes for CoursePilot's guided academic planning flow.
+"""Student-facing routes for OpenSeats's guided academic planning flow.
 
 Route registration is kept outside the already-large ``web.py`` while using
 the parent app's existing authentication and catalogue helpers.
@@ -468,7 +468,7 @@ def _assumption_context(
     if not schedule_items:
         schedule_items.append({
             "title": "No concrete course options were found",
-            "detail": "STARS leaves these choices open; CoursePilot will show placeholders rather than invent courses.",
+            "detail": "STARS leaves these choices open; OpenSeats will show placeholders rather than invent courses.",
             "state": "review",
             "source_url": None,
         })
@@ -1156,7 +1156,7 @@ def register_planner_routes(
             OSError,
             ValueError,
         ) as exc:
-            flash(str(exc).strip() or "CoursePilot could not import that page.", "error")
+            flash(str(exc).strip() or "OpenSeats could not import that page.", "error")
 
     def catalogue_import_lock_acquired() -> bool:
         return catalogue_imports.catalogue_import_lock.acquire(blocking=False)
@@ -1294,7 +1294,7 @@ def register_planner_routes(
             app.storage.finish_planner_job(
                 job_id, user.id, error_summary=str(exc)[:500]
             )
-            flash(f"CoursePilot could not build that plan: {exc}", "error")
+            flash(f"OpenSeats could not build that plan: {exc}", "error")
             return redirect(url_for("plan_assumptions"))
         return redirect(url_for("plan_result", scenario_id=scenario_id))
 
@@ -1392,7 +1392,7 @@ def _warning_views(
             "label": "Verify",
             "title": f"Check prerequisites for {count} {noun}",
             "detail": (
-                "CoursePilot does not have verified prerequisite coverage for "
+                "OpenSeats does not have verified prerequisite coverage for "
                 f"{_short_item_list(prerequisite_coverage_items)}. Check the matching "
                 "USC Catalogue before relying on their order."
             ),
@@ -1469,7 +1469,7 @@ def _warning_views(
             "label": "Verify",
             "title": "Check USC academic rules",
             "detail": (
-                "CoursePilot cannot verify every prerequisite, co-requisite, "
+                "OpenSeats cannot verify every prerequisite, co-requisite, "
                 "restriction, repeat-credit, or double-counting rule. Use your "
                 "catalogue year and STARS."
             ),
@@ -2079,7 +2079,7 @@ def _register_published_sections_routes(
 
         if active_term is None and page_error is None:
             page_error = (
-                "USC is not currently publishing this term, so CoursePilot "
+                "USC is not currently publishing this term, so OpenSeats "
                 "will not guess at sections or meeting times."
             )
         if not course_codes and page_error is None:
@@ -2450,7 +2450,7 @@ def _program_overlap_view(
         "poid": hit.get("poid"),
         "fetched_at": cached.get("fetched_at"),
         "policy_note": (
-            "USC minor rules include a minimum unique-unit requirement; CoursePilot "
+            "USC minor rules include a minimum unique-unit requirement; OpenSeats "
             "has not proven double-counting or residency for this comparison."
             if is_minor else None
         ),
@@ -2492,7 +2492,7 @@ def _register_program_route(
             )
             if catoid is None or not app.catalogue.has_program_index(catoid):
                 result_message = (
-                    f"CoursePilot does not yet have the {label or 'matching'} program "
+                    f"OpenSeats does not yet have the {label or 'matching'} program "
                     "index. Import the saved USC programs-list HTML before calculating overlap."
                 )
             else:
@@ -2573,9 +2573,9 @@ def _register_program_route(
                             (
                                 "This official requirement page is already available offline."
                                 if cached
-                                else "CoursePilot does not automate catalogue pages that USC "
+                                else "OpenSeats does not automate catalogue pages that USC "
                                 "blocks or disallows. A saved official page must be imported "
-                                "offline before CoursePilot can compare its requirements."
+                                "offline before OpenSeats can compare its requirements."
                             ),
                             "success" if cached else "info",
                         )
@@ -2811,7 +2811,7 @@ def _register_graduate_route(
                             "title": "At least 64 undergraduate college units",
                             "detail": (
                                 f"STARS contains at least {_display_number(completed_usc_units)} "
-                                "completed, non-transfer units CoursePilot can classify. In-progress "
+                                "completed, non-transfer units OpenSeats can classify. In-progress "
                                 "work is not counted here, and USC must determine whether any transfer "
                                 "credit meets its timing rule."
                             ),
@@ -2819,7 +2819,7 @@ def _register_graduate_route(
                         {
                             "state": "review",
                             "title": "3.0 USC GPA and participating program",
-                            "detail": "CoursePilot has not verified GPA eligibility or whether this master's participates.",
+                            "detail": "OpenSeats has not verified GPA eligibility or whether this master's participates.",
                         },
                         {
                             "state": "review",

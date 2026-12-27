@@ -1,27 +1,29 @@
 {% extends "base.html" %}
-{% block title %}Root — CoursePilot{% endblock %}
+{% block title %}Root — OpenSeats{% endblock %}
+{% macro root_form(action) %}
+<form method="post" action="{{ url_for('root_action') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="action" value="{{ action }}">
+  {{ caller() }}
+</form>
+{% endmacro %}
+{% macro feature(name, label, note, hidden) %}
+<label class="root-feature">
+  <input type="checkbox" name="show" value="{{ name }}"{% if not hidden %} checked{% endif %}>
+  <span><strong>{{ label }}</strong><small>{{ note }}</small></span>
+</label>
+{% endmacro %}
 {% block content %}
 {% set root_disk = host.disks[0] if host.disks else none %}
 <div class="bento">
-  <div class="tile cardinal s12 root-hero">
-    <div>
-      <p class="tile-kicker">Root Admin</p>
-      <h1 class="hero-title" style="font-size: 1.3rem;">Server controls</h1>
-    </div>
-    <ul class="root-status" aria-label="Status at a glance">
-      <li><a href="#alerts"><span>Seat alerts</span>
-        <strong>{% if poller_paused %}Paused{% elif poller_running %}Running{% else %}Stopped{% endif %}</strong></a></li>
-      <li><a href="#alerts"><span>Site</span>
-        <strong>{% if maintenance_mode %}Maintenance on{% elif registration_open %}Sign-ups open{% else %}Sign-ups closed{% endif %}</strong></a></li>
-      <li><a href="#app-update"><span>CoursePilot</span>
-        <strong>v{{ app_version }}{% if staged %} · update staged{% endif %}</strong></a></li>
-      <li><a href="#memory"><span>Server</span>
-        <strong>RAM {% if mem.percent_used is not none %}{{ mem.percent_used | round(0) | int }}%{% else %}—{% endif %}
-          · Disk {% if root_disk and root_disk.percent_used is not none %}{{ root_disk.percent_used | round(0) | int }}%{% else %}—{% endif %}</strong></a></li>
-      <li><a href="#accounts"><span>Accounts</span>
-        <strong>{{ user_count }} · {{ watch_counts.active }} watches</strong></a></li>
-    </ul>
-  </div>
+  <header class="tile cardinal s12 root-hero">
+    <h1 class="hero-title" style="font-size: 1.3rem;">Root</h1>
+    <p>
+      Alarms {% if poller_paused %}paused{% elif poller_running %}running{% else %}stopped{% endif %},
+      {{ user_count }} account{{ '' if user_count == 1 else 's' }},
+      version {{ app_version }}
+    </p>
+  </header>
 
   {% set attention = [] %}
   {% if maintenance_mode %}{% set _ = attention.append(("Maintenance mode is on, so only you can use the site.", "alerts")) %}{% endif %}
@@ -34,7 +36,7 @@
   {% if root_disk and root_disk.percent_used is not none and root_disk.percent_used >= 90 %}{% set _ = attention.append(("The disk is almost full.", "memory")) %}{% endif %}
   {% if attention %}
   <section class="tile s12 root-attention" aria-labelledby="attention-title">
-    <p class="tile-kicker" id="attention-title">Needs attention</p>
+    <h2 id="attention-title">Needs attention</h2>
     <ul>
       {% for text, target in attention %}
       <li><span>{{ text }}</span> <a class="btn ghost small" href="#{{ target }}">Open</a></li>
@@ -43,388 +45,99 @@
   </section>
   {% endif %}
 
-  {% if audit.started_at %}
-  <section class="tile s12" id="audit" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem;">
-    <div>
-      <p class="tile-kicker">Performance audit</p>
-      <p style="margin: 0;">
-        {% if audit.running %}
-        Measuring for {{ audit.days_left }} more day{{ '' if audit.days_left == 1 else 's' }}.
-        {% else %}
-        Finished. Download the file to send for review.
-        {% endif %}
-        <span class="muted">Anonymous counts and timings only &middot; {{ audit.file_kb }} KB so far</span>
-      </p>
+  <div class="s6 root-column">
+  <section class="tile root-card" id="alerts">
+    <h2>Alarms</h2>
+    <div class="root-row">
+      <div><strong>Checking USC</strong>
+        <small>{% if poller_paused %}Paused, so no alarms go out{% elif poller_running %}Running{% else %}Stopped{% endif %}</small></div>
+      <div class="btn-row">
+        {% call root_form('poller') %}<input type="hidden" name="subaction" value="{{ 'resume' if poller_paused else 'pause' }}">
+        <button type="submit" class="btn ghost small">{{ 'Resume' if poller_paused else 'Pause' }}</button>{% endcall %}
+        {% call root_form('poller') %}<input type="hidden" name="subaction" value="poll-now">
+        <button type="submit" class="btn ghost small">Check now</button>{% endcall %}
+      </div>
     </div>
-    <div class="btn-row">
-      <a class="btn small" href="{{ url_for('audit_download') }}">Download audit file</a>
-      {% if audit.running %}
-      <form class="inline" method="post" action="{{ url_for('audit_stop') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="btn ghost small" type="submit">Stop early</button>
-      </form>
+    <div class="root-row">
+      <label for="poll_interval_seconds"><strong>Seconds between checks</strong></label>
+      {% call root_form('poller') %}<div class="btn-row"><input type="hidden" name="subaction" value="interval">
+      <input id="poll_interval_seconds" type="number" name="poll_interval_seconds" min="15" step="5" value="{{ poll_interval }}">
+      <button type="submit" class="btn ghost small">Save</button></div>{% endcall %}
+    </div>
+    <div class="root-row">
+      <div><strong>Everyone else's access</strong>
+        <small>{% if maintenance_mode %}Closed for maintenance{% else %}Open{% endif %}</small></div>
+      {% if maintenance_mode %}
+      {% call root_form('maintenance') %}<input type="hidden" name="enabled" value="0">
+      <input type="hidden" name="message" value="{{ maintenance_message }}">
+      <button type="submit" class="btn small">Reopen the site</button>{% endcall %}
       {% endif %}
     </div>
-  </section>
-  {% endif %}
-
-  <h2 class="root-group">Everyday</h2>
-  <div class="panel-stack">
-
-  <div class="tile panel" id="alerts" data-panel="root-watcher">
-    <button type="button" class="panel-toggle" aria-expanded="false">
-      <span class="panel-toggle-main">
-        <div class="channel-head">
-          <div class="channel-icon success">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-          </div>
-          <div class="panel-toggle-copy">
-            <h2>Seat alerts &amp; sign-ups</h2>
-            <p class="panel-sub">Pausing, polling, sign-ups, maintenance mode</p>
-          </div>
-        </div>
-      </span>
-      <span class="panel-toggle-meta">
-        {% if maintenance_mode %}
-        <span class="badge checking">Maintenance</span>
-        {% elif poller_paused %}
-        <span class="badge paused">Paused</span>
-        {% elif poller_running %}
-        <span class="badge open">Running</span>
-        {% else %}
-        <span class="badge full">Stopped</span>
-        {% endif %}
-      </span>
-    </button>
-    <div class="panel-body">
-    <div class="table-wrap">
-      <table>
-        <tbody>
-          <tr>
-            <td>Poller</td>
-            <td>
-              {% if poller_paused %}
-              <span class="badge paused">Paused</span>
-              {% elif poller_running %}
-              <span class="badge open">Running</span>
-              {% else %}
-              <span class="badge full">Stopped</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="poller">
-                <input type="hidden" name="subaction" value="{{ 'resume' if poller_paused else 'pause' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Resume' if poller_paused else 'Pause' }}
-                </button>
-              </form>
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="poller">
-                <input type="hidden" name="subaction" value="poll-now">
-                <button type="submit" class="btn ghost small">Poll now</button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td>Poll interval</td>
-            <td colspan="2">
-              <form method="post" action="{{ url_for('root_action') }}"
-                    style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="poller">
-                <input type="hidden" name="subaction" value="interval">
-                <input type="number" name="poll_interval_seconds" min="15" step="5"
-                       value="{{ poll_interval }}" style="width: 90px;">
-                <span class="muted">seconds</span>
-                <button type="submit" class="btn ghost small">Update</button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td>Registration</td>
-            <td>
-              {% if registration_open %}
-              <span class="badge open">Open</span>
-              {% else %}
-              <span class="badge cancelled">Closed</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="registration">
-                <input type="hidden" name="open" value="{{ '0' if registration_open else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Close' if registration_open else 'Open' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td>Account approval</td>
-            <td>
-              {% if approval_required %}
-              <span class="badge checking">Required</span>
-              {% else %}
-              <span class="badge cancelled">Off</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="approval">
-                <input type="hidden" name="required" value="{{ '0' if approval_required else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Turn off' if approval_required else 'Require' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <h3 class="root-sub">Maintenance mode</h3>
-    <p class="muted" style="margin-top: 0;">
-      Blocks everyone except Root Admin. Use while installing an update.
-    </p>
-    <form method="post" action="{{ url_for('root_action') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="action" value="maintenance">
+    {% if not maintenance_mode %}
+    <details class="root-more">
+      <summary>Close the site for maintenance</summary>
+      {% call root_form('maintenance') %}<input type="hidden" name="enabled" value="1">
       <div class="form-row">
-        <label for="maint_message">Message shown to others</label>
-        <input id="maint_message" name="message" maxlength="280"
-               value="{{ maintenance_message }}"
-               placeholder="Briefly offline for an update…">
+        <label for="maint_message">Message people see</label>
+        <input id="maint_message" name="message" maxlength="280" value="{{ maintenance_message }}"
+               placeholder="Briefly offline for an update">
       </div>
-      <div class="btn-row">
-        {% if maintenance_mode %}
-        <input type="hidden" name="enabled" value="0">
-        <button type="submit" class="btn gold small">Turn off</button>
-        {% else %}
-        <input type="hidden" name="enabled" value="1">
-        <button type="submit" class="btn small">Turn on</button>
-        {% endif %}
-      </div>
-    </form>
-
-    </div>
-  </div>
-
-  <div class="tile panel" id="accounts" data-panel="root-accounts-snap">
-    <button type="button" class="panel-toggle" aria-expanded="false">
-      <span class="panel-toggle-main">
-        <div class="channel-head">
-          <div class="channel-icon gold">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          </div>
-          <div class="panel-toggle-copy">
-            <h2>Accounts</h2>
-            <p class="panel-sub">{{ user_count }} accounts · {{ watch_counts.active }} active watches</p>
-          </div>
-        </div>
-      </span>
-      <span class="panel-toggle-meta">
-        <span class="badge cancelled">{{ user_count }}</span>
-      </span>
-    </button>
-    <div class="panel-body">
-    <p class="muted" style="margin-top: 0;">
-      Open another account in a separate workspace so it never mixes with yours.
-    </p>
-    <div class="diag-grid">
-      <div class="diag-item">
-        <div class="diag-label">Accounts</div>
-        <div class="diag-value">{{ user_count }}</div>
-      </div>
-      <div class="diag-item">
-        <div class="diag-label">Active watches</div>
-        <div class="diag-value">{{ watch_counts.active }}</div>
-      </div>
-      <div class="diag-item">
-        <div class="diag-label">Paused</div>
-        <div class="diag-value">{{ watch_counts.paused }}</div>
-      </div>
-      <div class="diag-item">
-        <div class="diag-label">Sections</div>
-        <div class="diag-value">{{ tracked_sections }}</div>
-      </div>
-    </div>
-
-    <div class="btn-row" style="margin-top: 0.85rem;">
-      <a class="btn small" href="{{ url_for('root_accounts') }}">Open account list</a>
-    </div>
-    </div>
-  </div>
-
-  <div class="tile panel{% if catalogue_import_result %} is-open{% endif %}" id="catalogue-import" data-panel="root-catalogue">
-    <button type="button" class="panel-toggle" aria-expanded="false">
-      <span class="panel-toggle-main">
-        <div class="channel-head">
-          <div class="channel-icon cardinal">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          </div>
-          <div class="panel-toggle-copy">
-            <h2>USC catalogue imports</h2>
-            <p class="panel-sub">Programs, requirements and prerequisites for the planner</p>
-          </div>
-        </div>
-      </span>
-      <span class="panel-toggle-meta">
-        <span class="badge cancelled">{{ catalogue_import_status.searchable_programs }} programs</span>
-      </span>
-    </button>
-    <div class="panel-body">
-    <div class="catalogue-import-card">
-      <div class="catalogue-import-head">
-        <p class="panel-sub" style="margin-top: 0;">Upload a page saved in your browser. No SSH needed.</p>
-      <div class="catalogue-import-summary" aria-label="Imported USC reference data">
-        <span>
-          <strong>{{ catalogue_import_status.searchable_programs }}</strong>
-          <small>programs</small>
-        </span>
-        <span>
-          <strong>{{ catalogue_import_status.program_pages }}</strong>
-          <small>requirements</small>
-        </span>
-        <span>
-          <strong>{{ catalogue_import_status.course_pages }}</strong>
-          <small>prerequisites</small>
-          {% if catalogue_import_status.course_review %}
-          <em>{{ catalogue_import_status.course_review }} needs review</em>
-          {% endif %}
-        </span>
-      </div>
-      </div>
-      <div>
-    {% if catalogue_import_result %}
-    <div class="catalogue-import-result {{ catalogue_import_result.category }}"
-         role="{% if catalogue_import_result.category in ('error', 'warning') %}alert{% else %}status{% endif %}"
-         {% if catalogue_import_result.category not in ('error', 'warning') %}aria-live="polite"{% endif %}
-         tabindex="-1" data-catalogue-import-result>
-      <strong>{{ catalogue_import_result.heading }}</strong>
-      <span>{{ catalogue_import_result.message }}</span>
-    </div>
+      <button type="submit" class="btn danger-ghost small">Close the site</button>{% endcall %}
+    </details>
     {% endif %}
+  </section>
 
-    <form method="post" action="{{ url_for('root_catalogue_import') }}"
-          enctype="multipart/form-data" class="catalogue-import-form"
-          data-catalogue-import-form>
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-
-      <div class="form-row">
-        <label for="catalogue_source_url">1. USC catalogue page URL</label>
-        <input id="catalogue_source_url" name="source_url" type="url" required
-               maxlength="1000" autocomplete="url" spellcheck="false"
-               aria-describedby="catalogue-source-hint catalogue-url-detection"
-               value="{{ catalogue_import_form.get('source_url', '') }}"
-               placeholder="https://catalogue.usc.edu/preview_…">
-        <div class="form-hint" id="catalogue-source-hint">
-          Copy the full link from the same USC tab you saved.
-        </div>
-      </div>
-
-      <div class="catalogue-url-detection" id="catalogue-url-detection"
-           data-url-detection aria-live="polite">
-        <span class="catalogue-detection-mark" aria-hidden="true">→</span>
-        <span data-detection-copy>
-          We’ll detect the page type and catalogue year from the link.
-        </span>
-      </div>
-
-      <div class="catalogue-custom-year" data-custom-year hidden>
-        <div class="form-row">
-          <label for="custom_catalogue_label">Catalogue year</label>
-          <input id="custom_catalogue_label" name="custom_catalogue_label"
-                 placeholder="2025-2026" maxlength="9"
-                 pattern="20[0-9]{2}-20[0-9]{2}"
-                 value="{{ catalogue_import_form.get('custom_catalogue_label', '') }}"
-                 aria-describedby="custom-catalogue-label-hint">
-          <div class="form-hint" id="custom-catalogue-label-hint">
-            This link’s year is new here. Enter the year printed on the USC page.
-          </div>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="file-drop" data-file-drop>
-          <label class="file-drop-label" for="catalogue_html" data-html-label>
-            2. Saved HTML file
-          </label>
-          <input id="catalogue_html" name="catalogue_html" type="file"
-                 accept=".html,.htm,text/html" required
-                 aria-describedby="catalogue-html-hint">
-          <div class="form-hint" id="catalogue-html-hint">
-            Webpage, HTML Only (.html / .htm) · max {{ max_catalogue_upload_mb }} MB ·
-            not .mhtml · discarded after import
-          </div>
-        </div>
-      </div>
-
-      <div class="catalogue-import-note" data-import-note>
-        Supports a Programs A–Z page, one program page, or one course page.
-      </div>
-
-      <div class="catalogue-import-actions">
-        <details>
-          <summary>How do I save a USC page?</summary>
-          <p>On the USC page, choose <strong>Save Page As</strong>, select <strong>Webpage, HTML Only</strong> (not “Webpage, Single File” / <span class="mono">.mhtml</span>), then choose that <span class="mono">.html</span> file here. You can paste the address-bar link as-is — a trailing <span class="mono">returnto=</span> is fine.</p>
-        </details>
-        <button type="submit" class="btn" data-import-button>Import USC page</button>
-      </div>
-    </form>
-      </div>
+  <section class="tile root-card" id="accounts">
+    <h2>People</h2>
+    <div class="root-row">
+      <div><strong>Accounts</strong><small>Access, limits, invites, password resets</small></div>
+      <a class="btn ghost small" href="{{ url_for('admin') }}">Open accounts</a>
     </div>
+    <div class="root-row">
+      <div><strong>See the site as someone else</strong><small>Your own alarms stay separate</small></div>
+      <a class="btn ghost small" href="{{ url_for('root_accounts') }}">Choose person</a>
     </div>
+    <div class="root-row">
+      <div><strong>New sign-ups</strong><small>{{ 'Open' if registration_open else 'Closed' }}</small></div>
+      {% call root_form('registration') %}<input type="hidden" name="open" value="{{ '0' if registration_open else '1' }}">
+      <button type="submit" class="btn ghost small">{{ 'Close' if registration_open else 'Open' }} sign-ups</button>{% endcall %}
+    </div>
+    <div class="root-row">
+      <div><strong>Approve new accounts yourself</strong><small>{{ 'On' if approval_required else 'Off' }}</small></div>
+      {% call root_form('approval') %}<input type="hidden" name="required" value="{{ '0' if approval_required else '1' }}">
+      <button type="submit" class="btn ghost small">Turn {{ 'off' if approval_required else 'on' }}</button>{% endcall %}
+    </div>
+  </section>
   </div>
+  <div class="s6 root-column">
+  <section class="tile root-card" id="features">
+    <h2>Features</h2>
+    {% call root_form('features') %}
+    {{ feature('alarms', 'Alarms', 'Open seats and new sections. Off stops all checking.', hide_schedule or hide_sub_seat_alerts) }}
+    {{ feature('search', 'Find classes', 'The search people add alarms from.', hide_schedule or hide_sub_find_classes) }}
+    {{ feature('ratings', 'Professor ratings', 'Rate My Professors links beside each section.', hide_ratings) }}
+    {{ feature('extension', 'Browser extension', 'The extension card on the Account page.', hide_extension) }}
+    {{ feature('plan', 'My plan', 'STARS report and graduation planner.', hide_plan) }}
+    {{ feature('programs', 'Programs', 'Compare majors and minors.', hide_explore or hide_sub_programs) }}
+    {{ feature('graduate', 'Graduate goal', 'Graduate school requirements.', hide_explore or hide_sub_graduate) }}
+    <button type="submit" class="btn small">Save features</button>
+    {% endcall %}
+  </section>
 
-  </div>
-
-  <h2 class="root-group">Updates</h2>
-  <div class="panel-stack">
-
-  <div class="tile panel{% if staged or (uploaded and uploaded.error) %} is-open{% endif %}" id="app-update" data-panel="root-update">
-    <button type="button" class="panel-toggle" aria-expanded="false">
-      <span class="panel-toggle-main">
-        <div class="channel-head">
-          <div class="channel-icon cardinal">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          </div>
-          <div class="panel-toggle-copy">
-            <h2>CoursePilot updates</h2>
-            <p class="panel-sub">Update package upload, install, undo</p>
-          </div>
-        </div>
-      </span>
-      <span class="panel-toggle-meta">
-        {% if staged %}
-        <span class="badge open">Staged</span>
-        {% elif uploaded and uploaded.error %}
-        <span class="badge full">Upload failed</span>
-        {% else %}
-        <span class="badge root">v{{ app_version }}</span>
-        {% endif %}
-      </span>
-    </button>
-    <div class="panel-body">
+  <section class="tile root-card" id="app-update">
+    <h2>Update OpenSeats</h2>
     <form method="post" action="{{ url_for('root_upload') }}" enctype="multipart/form-data"
           style="margin-bottom: 1rem;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="form-row">
         <div class="file-drop" data-file-drop>
-          <label class="file-drop-label" for="package">Package file</label>
+          <label class="file-drop-label" for="package">Update package</label>
           <input id="package" name="package" type="file" accept=".gz,.tgz,application/gzip"
                  required>
-          <div class="form-hint">Must include <span class="mono">run.py</span>, <span class="mono">requirements.txt</span>, and <span class="mono">usc_alarm/</span>.</div>
+          <div class="form-hint"><span class="mono">usc-alarm.tar.gz</span></div>
         </div>
       </div>
-      <button type="submit" class="btn small">Upload &amp; stage</button>
+      <button type="submit" class="btn small">Upload</button>
     </form>
 
     {% if uploaded and uploaded.error %}
@@ -435,11 +148,9 @@
 
     {% if staged %}
     <div class="notice info" style="margin-bottom: 0.85rem;">
-      <strong>Staged</strong>
-      {% if staged.version_hint %} — claims <span class="mono">v{{ staged.version_hint }}</span>{% endif %}
+      <strong>Ready to install{% if staged.version_hint %} v{{ staged.version_hint }}{% endif %}</strong>
       · {{ staged.member_count }} files
       · {{ (staged.unpacked_bytes / 1024) | round(0) | int }} KB unpacked
-      · tops: {{ staged.top_level | join(', ') }}
     </div>
     <form method="post" action="{{ url_for('root_action') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -447,7 +158,7 @@
       <div class="form-row">
         <label>
           <input type="checkbox" name="run_pip" value="1" checked>
-          Run <span class="mono">pip install -r requirements.txt</span> in the project venv
+          Also install what the app needs to run
         </label>
       </div>
       <div class="form-row">
@@ -463,12 +174,10 @@
     <form method="post" action="{{ url_for('root_action') }}" style="margin-top: 0.65rem;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="clear-package">
-      <button type="submit" class="btn ghost small">Clear staged package</button>
+      <button type="submit" class="btn ghost small">Discard this package</button>
     </form>
     {% elif uploaded and not uploaded.error %}
     <p class="muted">Upload saved (sha {{ uploaded.sha256[:16] }}…). Staging may have been cleared — re-upload if needed.</p>
-    {% else %}
-    <p class="muted" style="margin-bottom: 0;">No package staged yet.</p>
     {% endif %}
 
     <details class="root-more">
@@ -492,9 +201,12 @@
     <p class="muted">No install backup yet.</p>
     {% endif %}
     </details>
-    </div>
+  </section>
   </div>
 
+  <details class="s12 root-advanced" id="advanced"{% if advanced_open or catalogue_import_result %} open{% endif %}>
+    <summary><strong>Advanced</strong><small>Server, files, planner data, history</small></summary>
+    <div class="panel-stack">
   <div class="tile panel" id="server" data-panel="root-server">
     <button type="button" class="panel-toggle" aria-expanded="false">
       <span class="panel-toggle-main">
@@ -623,11 +335,6 @@
     {% endif %}
     </div>
   </div>
-
-  </div>
-
-  <h2 class="root-group">Server &amp; tools</h2>
-  <div class="panel-stack">
 
   <div class="tile panel" id="memory" data-panel="root-memory">
     <button type="button" class="panel-toggle" aria-expanded="false">
@@ -957,176 +664,6 @@
     </div>
   </div>
 
-  <div class="tile panel" id="tabs" data-panel="root-tabs">
-    <button type="button" class="panel-toggle" aria-expanded="false">
-      <span class="panel-toggle-main">
-        <div class="channel-head">
-          <div class="channel-icon neutral">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/></svg>
-          </div>
-          <div class="panel-toggle-copy">
-            <h2>Tab visibility</h2>
-            <p class="panel-sub">My plan, Explore, Schedule and their sub-tabs</p>
-          </div>
-        </div>
-      </span>
-      <span class="panel-toggle-meta">
-        {% set hidden_tabs = [hide_plan, hide_explore, hide_sub_programs, hide_sub_graduate, hide_schedule, hide_sub_find_classes, hide_sub_seat_alerts] | select | list | length %}
-        <span class="badge {% if hidden_tabs %}paused{% else %}cancelled{% endif %}">{% if hidden_tabs %}{{ hidden_tabs }} hidden{% else %}All visible{% endif %}</span>
-      </span>
-    </button>
-    <div class="panel-body">
-    <p class="muted" style="margin-top: 0;">Hide parts of the site from everyone except you.</p>
-    <div class="table-wrap">
-      <table>
-        <tbody>
-          <tr>
-            <td>My plan tab</td>
-            <td>
-              {% if hide_plan %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_plan">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_plan else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_plan else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td>Explore tab</td>
-            <td>
-              {% if hide_explore %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_explore">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_explore else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_explore else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding-left: 2rem; color: var(--muted);">↳ Programs sub-tab</td>
-            <td>
-              {% if hide_sub_programs %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_sub_programs">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_programs else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_sub_programs else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding-left: 2rem; color: var(--muted);">↳ Graduate goal sub-tab</td>
-            <td>
-              {% if hide_sub_graduate %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_sub_graduate">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_graduate else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_sub_graduate else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td>Schedule tab</td>
-            <td>
-              {% if hide_schedule %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_schedule">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_schedule else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_schedule else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding-left: 2rem; color: var(--muted);">↳ Find classes sub-tab</td>
-            <td>
-              {% if hide_sub_find_classes %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_sub_find_classes">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_find_classes else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_sub_find_classes else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding-left: 2rem; color: var(--muted);">↳ Seat alerts sub-tab</td>
-            <td>
-              {% if hide_sub_seat_alerts %}
-              <span class="badge cancelled">Hidden</span>
-              {% else %}
-              <span class="badge open">Visible</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('root_action') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="hide_sub_seat_alerts">
-                <input type="hidden" name="hidden" value="{{ '0' if hide_sub_seat_alerts else '1' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Show' if hide_sub_seat_alerts else 'Hide' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    </div>
-  </div>
-
   <div class="tile panel" id="files" data-panel="root-files">
     <button type="button" class="panel-toggle" aria-expanded="false">
       <span class="panel-toggle-main">
@@ -1152,7 +689,7 @@
     <nav class="crumbs" aria-label="Path">
       {% for label, rel in browser.crumbs %}
         {% if not loop.last %}
-        <a href="{{ url_for('root_portal', path=rel) }}">{{ label }}</a>
+        <a href="{{ url_for('root_portal', path=rel, _anchor='files') }}">{{ label }}</a>
         <span class="sep">/</span>
         {% else %}
         <span class="here">{{ label }}</span>
@@ -1178,7 +715,7 @@
           {% if browser.parent_rel is not none %}
           <tr>
             <td class="name-cell" colspan="4">
-              <a class="dir-link" href="{{ url_for('root_portal', path=browser.parent_rel) }}">../</a>
+              <a class="dir-link" href="{{ url_for('root_portal', path=browser.parent_rel, _anchor='files') }}">../</a>
             </td>
           </tr>
           {% endif %}
@@ -1189,7 +726,7 @@
               <span class="muted">{{ e.name }}</span>
               <span class="badge cancelled">protected</span>
               {% elif e.is_dir %}
-              <a class="dir-link" href="{{ url_for('root_portal', path=e.rel_path) }}">{{ e.name }}/</a>
+              <a class="dir-link" href="{{ url_for('root_portal', path=e.rel_path, _anchor='files') }}">{{ e.name }}/</a>
               {% else %}
               <span class="mono">{{ e.name }}</span>
               {% endif %}
@@ -1245,10 +782,132 @@
     </div>
     {% else %}
     <p class="muted" style="margin: 0.75rem 0 0;">
-      Open <a href="{{ url_for('root_portal', path='data') }}">data/</a> to upload or delete files.
-      Code updates go through the package installer below.
+      Open <a href="{{ url_for('root_portal', path='data', _anchor='files') }}">data/</a> to upload or delete files.
+      Code updates go through the Update section above.
     </p>
     {% endif %}
+    </div>
+  </div>
+
+  <div class="tile panel{% if catalogue_import_result %} is-open{% endif %}" id="catalogue-import" data-panel="root-catalogue">
+    <button type="button" class="panel-toggle" aria-expanded="false">
+      <span class="panel-toggle-main">
+        <div class="channel-head">
+          <div class="channel-icon cardinal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </div>
+          <div class="panel-toggle-copy">
+            <h2>USC catalogue imports</h2>
+            <p class="panel-sub">Programs, requirements and prerequisites for the planner</p>
+          </div>
+        </div>
+      </span>
+      <span class="panel-toggle-meta">
+        <span class="badge cancelled">{{ catalogue_import_status.searchable_programs }} programs</span>
+      </span>
+    </button>
+    <div class="panel-body">
+    <div class="catalogue-import-card">
+      <div class="catalogue-import-head">
+        <p class="panel-sub" style="margin-top: 0;">Upload a page saved in your browser. No SSH needed.</p>
+      <div class="catalogue-import-summary" aria-label="Imported USC reference data">
+        <span>
+          <strong>{{ catalogue_import_status.searchable_programs }}</strong>
+          <small>programs</small>
+        </span>
+        <span>
+          <strong>{{ catalogue_import_status.program_pages }}</strong>
+          <small>requirements</small>
+        </span>
+        <span>
+          <strong>{{ catalogue_import_status.course_pages }}</strong>
+          <small>prerequisites</small>
+          {% if catalogue_import_status.course_review %}
+          <em>{{ catalogue_import_status.course_review }} needs review</em>
+          {% endif %}
+        </span>
+      </div>
+      </div>
+      <div>
+    {% if catalogue_import_result %}
+    <div class="catalogue-import-result {{ catalogue_import_result.category }}"
+         role="{% if catalogue_import_result.category in ('error', 'warning') %}alert{% else %}status{% endif %}"
+         {% if catalogue_import_result.category not in ('error', 'warning') %}aria-live="polite"{% endif %}
+         tabindex="-1" data-catalogue-import-result>
+      <strong>{{ catalogue_import_result.heading }}</strong>
+      <span>{{ catalogue_import_result.message }}</span>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('root_catalogue_import') }}"
+          enctype="multipart/form-data" class="catalogue-import-form"
+          data-catalogue-import-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-row">
+        <label for="catalogue_source_url">1. USC catalogue page URL</label>
+        <input id="catalogue_source_url" name="source_url" type="url" required
+               maxlength="1000" autocomplete="url" spellcheck="false"
+               aria-describedby="catalogue-source-hint catalogue-url-detection"
+               value="{{ catalogue_import_form.get('source_url', '') }}"
+               placeholder="https://catalogue.usc.edu/preview_…">
+        <div class="form-hint" id="catalogue-source-hint">
+          Copy the full link from the same USC tab you saved.
+        </div>
+      </div>
+
+      <div class="catalogue-url-detection" id="catalogue-url-detection"
+           data-url-detection aria-live="polite">
+        <span class="catalogue-detection-mark" aria-hidden="true">→</span>
+        <span data-detection-copy>
+          We’ll detect the page type and catalogue year from the link.
+        </span>
+      </div>
+
+      <div class="catalogue-custom-year" data-custom-year hidden>
+        <div class="form-row">
+          <label for="custom_catalogue_label">Catalogue year</label>
+          <input id="custom_catalogue_label" name="custom_catalogue_label"
+                 placeholder="2025-2026" maxlength="9"
+                 pattern="20[0-9]{2}-20[0-9]{2}"
+                 value="{{ catalogue_import_form.get('custom_catalogue_label', '') }}"
+                 aria-describedby="custom-catalogue-label-hint">
+          <div class="form-hint" id="custom-catalogue-label-hint">
+            This link’s year is new here. Enter the year printed on the USC page.
+          </div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="file-drop" data-file-drop>
+          <label class="file-drop-label" for="catalogue_html" data-html-label>
+            2. Saved HTML file
+          </label>
+          <input id="catalogue_html" name="catalogue_html" type="file"
+                 accept=".html,.htm,text/html" required
+                 aria-describedby="catalogue-html-hint">
+          <div class="form-hint" id="catalogue-html-hint">
+            Webpage, HTML Only (.html / .htm) · max {{ max_catalogue_upload_mb }} MB ·
+            not .mhtml · discarded after import
+          </div>
+        </div>
+      </div>
+
+      <div class="catalogue-import-note" data-import-note>
+        Supports a Programs A–Z page, one program page, or one course page.
+      </div>
+
+      <div class="catalogue-import-actions">
+        <details>
+          <summary>How do I save a USC page?</summary>
+          <p>On the USC page, choose <strong>Save Page As</strong>, select <strong>Webpage, HTML Only</strong> (not “Webpage, Single File” / <span class="mono">.mhtml</span>), then choose that <span class="mono">.html</span> file here. You can paste the address-bar link as-is — a trailing <span class="mono">returnto=</span> is fine.</p>
+        </details>
+        <button type="submit" class="btn" data-import-button>Import USC page</button>
+      </div>
+    </form>
+      </div>
+    </div>
     </div>
   </div>
 
@@ -1307,7 +966,33 @@
     </p>
     </div>
   </div>
-  </div>
+
+  {% if audit.started_at %}
+  <section class="tile s12" id="audit" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem;">
+    <div>
+      <p class="tile-kicker">Performance audit</p>
+      <p style="margin: 0;">
+        {% if audit.running %}
+        Measuring for {{ audit.days_left }} more day{{ '' if audit.days_left == 1 else 's' }}.
+        {% else %}
+        Finished. Download the file to send for review.
+        {% endif %}
+        <span class="muted">Anonymous counts and timings only &middot; {{ audit.file_kb }} KB so far</span>
+      </p>
+    </div>
+    <div class="btn-row">
+      <a class="btn small" href="{{ url_for('audit_download') }}">Download audit file</a>
+      {% if audit.running %}
+      <form class="inline" method="post" action="{{ url_for('audit_stop') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn ghost small" type="submit">Stop early</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+    </div>
+  </details>
 </div>
 {% endblock %}
 
@@ -1317,61 +1002,87 @@
   .root-hero {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
+    align-items: baseline;
     justify-content: space-between;
-    gap: 1rem 2.5rem;
+    gap: 0.25rem 2rem;
   }
-  .root-status {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem 2rem;
-  }
-  .tile.cardinal .root-status a {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    color: inherit;
-    text-decoration: none;
-  }
-  .root-status span {
-    font-size: 0.72rem;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    opacity: 0.75;
-  }
-  .root-status strong { font-size: 0.95rem; font-weight: 600; }
-  .tile.cardinal .root-status a:hover strong { text-decoration: underline; }
-  .root-attention ul {
-    list-style: none;
-    margin: 0.35rem 0 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-  .root-attention li {
+  .root-hero p { margin: 0; font-size: 0.92rem; }
+  .root-attention ul { list-style: none; margin: 0; padding: 0; }
+  .root-attention li, .root-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.75rem 1rem;
+    min-height: 3.5rem;
+    padding: 0.4rem 0;
   }
-  .root-group {
-    grid-column: span 12;
-    margin: 0.6rem 0 -0.35rem 0.25rem;
-    font-size: 0.76rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
+  .root-row + .root-row, .root-attention li + li { border-top: 1px solid var(--line); }
+  .root-column { display: flex; flex-direction: column; gap: var(--gap); }
+  .root-card { padding: 1.25rem 1.35rem; }
+  .root-card > h2, .root-attention > h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
+  .root-row strong, .root-feature strong { font-size: 0.94rem; font-weight: 600; }
+  .root-card small, .root-advanced > summary small {
+    display: block;
+    color: #675f57;
+    font-size: 0.82rem;
+    font-weight: 400;
+    line-height: 1.4;
+  }
+  .root-row label { margin: 0; }
+  .root-row form { margin: 0; flex-shrink: 0; }
+  .root-row .btn { flex-shrink: 0; }
+  .root-row .btn-row { flex-wrap: nowrap; }
+  .root-row input[type="number"] { width: 5.25rem; }
+  .root-card .btn, .root-attention .btn, .root-row input { min-height: 2.75rem; }
+  .root-card .btn { display: inline-flex; align-items: center; }
+  .root-feature {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-height: 3.1rem;
+    margin: 0;
+    padding: 0.3rem 0;
+    cursor: pointer;
+  }
+  .root-feature input {
+    flex: none;
+    width: 1.35rem;
+    height: 1.35rem;
+    margin: 0;
+    accent-color: var(--cardinal);
+  }
+  .root-card form > .btn { margin-top: 0.6rem; }
+  .root-row form > .btn { margin-top: 0; }
+  .root-advanced > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.75rem;
+    padding: 0.85rem 0.35rem;
+    cursor: pointer;
+  }
+  .root-advanced > summary::before {
+    content: "";
+    align-self: center;
+    width: 0.5rem;
+    height: 0.5rem;
+    border: solid var(--cardinal);
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+    transition: transform 0.18s ease;
+  }
+  .root-advanced[open] > summary::before { transform: rotate(45deg); }
+  .root-more > summary { padding: 0.75rem 0; }
+  .root-more > summary:focus-visible, .root-advanced > summary:focus-visible,
+  .root-feature input:focus-visible { outline: 3px solid var(--cardinal); outline-offset: 3px; }
+  .root-card[id], .root-advanced[id] { scroll-margin-top: 1rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .root-advanced > summary::before { transition: none; }
   }
   .root-sub { margin: 1.35rem 0 0.55rem; font-size: 0.95rem; }
   .panel-body-inner > .root-sub:first-child { margin-top: 0; }
-  .root-more { margin-top: 1.25rem; }
+  .root-more { margin-top: 0.35rem; }
   .root-more > summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
-  .root-more[open] > summary { margin-bottom: 0.75rem; }
   .tile.panel[id] { scroll-margin-top: 1rem; }
   .catalogue-import-card {
     display: grid;
@@ -1560,6 +1271,19 @@
 </style>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+  // Links such as #memory point inside Advanced: open the way to them.
+  function reveal() {
+    var target = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    var fold = target.closest('details');
+    if (fold) fold.open = true;
+    var toggle = target.querySelector(':scope > .panel-toggle');
+    if (toggle && !target.classList.contains('is-open')) toggle.click();
+    target.scrollIntoView();
+  }
+  reveal();
+  window.addEventListener('hashchange', reveal);
+
   document.querySelectorAll('[data-file-drop]').forEach(function (zone) {
     var input = zone.querySelector('input[type="file"]');
     if (!input) return;

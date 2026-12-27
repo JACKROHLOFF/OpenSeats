@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import explicit browser-saved USC course pages into CoursePilot.
+"""Import explicit browser-saved USC course pages into OpenSeats.
 
 This operator command performs no network access.  It parses only the local
 HTML files named on the command line, stores compact prerequisite records, and
@@ -317,7 +317,7 @@ def import_course_catalogue(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Import browser-saved USC course pages into CoursePilot's compact "
+            "Import browser-saved USC course pages into OpenSeats's compact "
             "offline prerequisite catalogue. No network requests are made."
         )
     )

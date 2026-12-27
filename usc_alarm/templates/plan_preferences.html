@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Add planning preferences — CoursePilot{% endblock %}
+{% block title %}Add planning preferences — OpenSeats{% endblock %}
 
 {% block content %}
 <div class="plan-flow">
@@ -24,7 +24,7 @@
       <div class="form-row">
         <label for="max-units">Maximum units in fall or spring</label>
         <input id="max-units" name="max_units" type="number" min="4" max="24" value="{{ profile.max_units }}" required>
-        <p class="form-hint">CoursePilot will never plan above this limit.</p>
+        <p class="form-hint">OpenSeats will never plan above this limit.</p>
       </div>
     </div>
 
@@ -45,7 +45,7 @@
       <div class="form-row">
         <label for="unavailable-terms">Study abroad, leave, or especially busy terms</label>
         <input id="unavailable-terms" name="unavailable_terms" value="{{ preferences.unavailable_terms or '' }}" placeholder="Example: Fall 2027, Spring 2028">
-        <p class="form-hint">Separate terms with commas. CoursePilot will keep them empty.</p>
+        <p class="form-hint">Separate terms with commas. OpenSeats will keep them empty.</p>
       </div>
       <div class="form-row">
         <label for="intended-courses">Courses you already intend to take</label>

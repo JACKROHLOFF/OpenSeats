@@ -239,6 +239,7 @@ class PlanSectionsWebTest(unittest.TestCase):
         )
 
     def test_next_term_bridge_opens_published_selected_scenario(self) -> None:
+        self.storage.set_setting("hide_plan", "0")
         self.assertTrue(
             self.storage.select_plan_scenario(
                 self.plan_id, self.user.id, "lighter"
@@ -255,6 +256,7 @@ class PlanSectionsWebTest(unittest.TestCase):
         self.assertIn("scenario=lighter", response.headers["Location"])
 
     def test_next_term_bridge_never_invents_an_unpublished_term(self) -> None:
+        self.storage.set_setting("hide_plan", "0")
         self.usc.active_terms = []
 
         response = self.client.get("/plan/next-term", follow_redirects=True)

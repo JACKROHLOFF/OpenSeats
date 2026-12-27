@@ -717,6 +717,7 @@ class DegreeWebTestCase(unittest.TestCase):
         }, follow_redirects=True)
 
     def test_degree_requires_login(self):
+        self.storage.set_setting("hide_plan", "0")
         resp = self.client.get("/degree")
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/login", resp.headers["Location"])

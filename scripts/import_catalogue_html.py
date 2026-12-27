@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import a browser-saved USC programs-list page into CoursePilot.
+"""Import a browser-saved USC programs-list page into OpenSeats.
 
 This command reads only the local HTML file supplied by the operator. It does
 not contact USC or any other network service.
@@ -63,7 +63,7 @@ def _read_saved_html(path: Path) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Build CoursePilot's local program index from a browser-saved USC "
+            "Build OpenSeats's local program index from a browser-saved USC "
             "catalogue programs-list page. No network requests are made."
         )
     )
@@ -83,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=Path("data"),
-        help="CoursePilot data directory (default: ./data)",
+        help="OpenSeats data directory (default: ./data)",
     )
     parser.add_argument(
         "--source-navoid",

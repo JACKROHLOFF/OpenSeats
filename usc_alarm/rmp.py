@@ -1,11 +1,11 @@
 """Private Rate My Professors GraphQL lookups with local caching.
 
-This module is for on-demand, authenticated CoursePilot use only. Results are
+This module is for on-demand, authenticated OpenSeats use only. Results are
 cached in SQLite (default 14 days) so the same professor is not re-fetched on
 every page load. Live requests are rate-limited with a short randomized delay.
 
 It does not expose a public API, republish RMP data, or contact RMP from
-WebReg. Callers must already be signed in to CoursePilot.
+WebReg. Callers must already be signed in to OpenSeats.
 """
 
 from __future__ import annotations
@@ -269,7 +269,7 @@ class RmpClient:
             ) from exc
         if response.status_code == 429:
             raise RmpLookupError(
-                "Rate My Professors asked CoursePilot to slow down. "
+                "Rate My Professors asked OpenSeats to slow down. "
                 "Wait a minute and try again."
             )
         if response.status_code >= 400:

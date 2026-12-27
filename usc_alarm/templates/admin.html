@@ -1,13 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Admin — CoursePilot{% endblock %}
+{% block title %}Admin — OpenSeats{% endblock %}
 {% block content %}
 <div class="bento">
   <div class="tile cardinal s3" style="display: flex; flex-direction: column; justify-content: space-between; gap: 1rem;">
     <div>
-      <p class="tile-kicker">Admin</p>
-      <h1 class="hero-title" style="font-size: 1.3rem;">Control room</h1>
+      <h1 class="hero-title" style="font-size: 1.3rem;">Accounts</h1>
     </div>
-    <a class="btn gold small" href="{{ url_for('admin_logs') }}" style="align-self: flex-start;">View full logs</a>
+    <div class="btn-row">
+      {% if current_user.is_root_admin %}<a class="btn cardinal-ghost small" href="{{ url_for('root_portal') }}">Back to Root</a>{% endif %}
+      <a class="btn gold small" href="{{ url_for('admin_logs') }}">Logs</a>
+    </div>
   </div>
   <div class="tile stat s3">
     <div class="value">{{ users | length }}</div>
@@ -279,7 +281,7 @@
           </div>
           <div class="panel-toggle-copy">
             <h2>Watcher controls</h2>
-            <p class="panel-sub">Pause, poll now, interval, registration, approval</p>
+            <p class="panel-sub">Pause, check now, how often, sign-ups</p>
           </div>
         </div>
       </span>
@@ -367,28 +369,6 @@
                 <input type="hidden" name="action" value="{{ 'close' if registration_open else 'open' }}">
                 <button type="submit" class="btn ghost small">
                   {{ 'Close' if registration_open else 'Open' }}
-                </button>
-              </form>
-            </td>
-          </tr>
-          <tr>
-            <td>Account approval</td>
-            <td>
-              {% if approval_required %}
-                <span class="badge checking">Required</span>
-              {% else %}
-                <span class="badge cancelled">Off</span>
-              {% endif %}
-              {% if pending_users %}
-                <span class="muted">{{ pending_users | length }} waiting</span>
-              {% endif %}
-            </td>
-            <td class="actions">
-              <form method="post" action="{{ url_for('admin_approval_setting') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="action" value="{{ 'disable' if approval_required else 'enable' }}">
-                <button type="submit" class="btn ghost small">
-                  {{ 'Turn off' if approval_required else 'Require approval' }}
                 </button>
               </form>
             </td>

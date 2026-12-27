@@ -325,7 +325,7 @@ def register_catalogue_year(
 ) -> None:
     """Remember an offline-imported year.
 
-    CoursePilot never asks catalogue.usc.edu which year is current, so the
+    OpenSeats never asks catalogue.usc.edu which year is current, so the
     newest year imported becomes current; importing an older year (for a
     student on an earlier catalogue) leaves the current one alone.
     """
@@ -428,7 +428,7 @@ def _decode_html(raw: bytes) -> str:
             return raw.decode("windows-1252")
         except UnicodeDecodeError as exc:
             raise CatalogueImportError(
-                "CoursePilot could not read this saved HTML file."
+                "OpenSeats could not read this saved HTML file."
             ) from exc
 
 
@@ -477,7 +477,7 @@ def _program_index_outcome(
     if existing_programs and len(parsed) < len(existing_programs):
         raise CatalogueImportError(
             "This file contains fewer programs than the saved list, so "
-            "CoursePilot left the current list unchanged. Save the full Programs "
+            "OpenSeats left the current list unchanged. Save the full Programs "
             "A–Z page and try again."
         )
     if (
