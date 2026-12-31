@@ -33,6 +33,7 @@ from flask import (
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from usc_alarm.guardian import Guardian
 from usc_alarm.memory import release_free_memory
 from usc_alarm.notify import AlertDelivery
 from usc_alarm.poller import Poller
@@ -273,13 +274,23 @@ def create_app(
     login_limiter = LoginRateLimiter()
     catalogue_import_lock = catalogue_imports.catalogue_import_lock
 
+    def alarms_on() -> bool:
+        return (
+            app.storage.get_setting("hide_schedule", "0") != "1"
+            and app.storage.get_setting("hide_sub_seat_alerts", "0") != "1"
+        )
+
+    app.guardian = Guardian(
+        app.storage, app.poller,
+        should_run=lambda: start_poller and alarms_on(),
+        restart_process=updater.schedule_process_exit,
+    )
+
     # Start polling immediately so alarms fire even if nobody visits the UI.
     if start_poller:
         updater.restore_degree_page(Path(app.storage.db_path).parent)
         server_host.prepare(Path(app.storage.db_path).parent)
-        hide_sched = app.storage.get_setting("hide_schedule", "0") == "1"
-        hide_alerts = app.storage.get_setting("hide_sub_seat_alerts", "0") == "1"
-        if not hide_sched and not hide_alerts:
+        if alarms_on():
             app.poller.start()
 
     # ------------------------------------------------------------ helpers
@@ -550,9 +561,7 @@ def create_app(
     @app.before_request
     def ensure_poller_running():
         if start_poller and not app.poller.running:
-            hide_sched = app.storage.get_setting("hide_schedule", "0") == "1"
-            hide_alerts = app.storage.get_setting("hide_sub_seat_alerts", "0") == "1"
-            if not hide_sched and not hide_alerts:
+            if alarms_on():
                 app.poller.start()
 
     @app.before_request
@@ -4409,9 +4418,14 @@ def create_app(
     @app.route("/healthz")
     def healthz():
         last = app.poller.last_poll_at
+        ok = app.guardian.healthy()
+        # An outside monitor needs only the status code: 503 means seats
+        # should be getting checked and aren't.
         return jsonify(
             {
-                "ok": True,
+                "ok": ok,
+                "usc_silent_seconds": round(app.poller.usc_silent_seconds()),
+                "email_ok": app.guardian.email_ok,
                 "poller_running": app.poller.running,
                 "poller_paused": app.poller.paused,
                 # A thread can be alive and stuck; this says it is working.
@@ -4424,7 +4438,7 @@ def create_app(
                     "maintenance_mode", "0"
                 ) == "1",
             }
-        )
+        ), 200 if ok else 503
 
     # Temporary one-week performance audit (see audit_log.py). Production
     # only: the real server is the one that starts the poller.
@@ -4432,6 +4446,7 @@ def create_app(
     if start_poller and os.environ.get("COURSEPILOT_AUDIT", "1") != "0":
         audit_log.install(app)
     if start_poller:
+        app.guardian.start()
         threading.Thread(
             target=_warm_up, args=(app,), name="warm-up", daemon=True
         ).start()

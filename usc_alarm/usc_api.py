@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import threading
 import time
@@ -11,6 +12,8 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Callable
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://classes.usc.edu"
 USER_AGENT = (
@@ -52,6 +55,10 @@ class USCCourseNotFound(USCAPIError):
 
 class USCClientError(USCAPIError):
     """USC rejected the request itself (a 4xx other than 404/403/429)."""
+
+
+class USCBadReply(USCClientError):
+    """USC answered, but not with anything that can be read as a course."""
 
 
 class USCRateLimited(USCAPIError):
@@ -290,6 +297,44 @@ def filter_sections(
     ]
 
 
+def _parse_section(
+    section: dict[str, Any], course_code: str, course_name: str
+) -> SectionInfo:
+    schedule = section.get("schedule")
+    schedule = [
+        e for e in (schedule if isinstance(schedule, list) else [])
+        if isinstance(e, dict)
+    ]
+    people = section.get("instructors")
+    names = [
+        f"{i.get('firstName') or ''} {i.get('lastName') or ''}".strip()
+        for i in (people if isinstance(people, list) else [])
+        if isinstance(i, dict)
+    ]
+    units = section.get("units")
+    units = units if isinstance(units, list) else [units] if units else []
+    try:
+        schedule_text = _format_schedule(schedule)
+    except (TypeError, AttributeError, ValueError):
+        schedule_text = "TBA"
+    return SectionInfo(
+        section_id=str(section.get("sisSectionId") or ""),
+        course_code=course_code,
+        course_name=course_name,
+        registered_seats=int(section.get("registeredSeats") or 0),
+        total_seats=int(section.get("totalSeats") or 0),
+        is_cancelled=bool(section.get("isCancelled")),
+        is_full=bool(section.get("isFull")),
+        link_code=section.get("linkCode"),
+        section_type=section.get("rnrMode"),
+        schedule_text=schedule_text,
+        units=", ".join(str(u) for u in units) or None,
+        instructors=[name for name in names if name],
+        has_d_clearance=bool(section.get("hasDClearance")),
+        meetings=_parse_meetings(schedule),
+    )
+
+
 class USCClient:
     def __init__(
         self,
@@ -308,6 +353,8 @@ class USCClient:
         self._blocked_until = 0.0
         self._blocks_in_a_row = 0
         self._terms_cache: dict[str, tuple[float, list[TermInfo]]] = {}
+        # Courses whose last reply had sections that couldn't be read.
+        self.partly_unreadable: set[tuple[int, str]] = set()
         # (term, course) → (fingerprint of the reply, what it parsed to).
         self._parsed: dict[tuple[int, str], tuple[bytes, list[SectionInfo]]] = {}
         # (term, course) → (fetched_at, sections or the not-found error)
@@ -537,13 +584,19 @@ class USCClient:
             if last is not None and last[0] == body:
                 return last[1]
             course = response.json()
-            if not isinstance(course, dict):
-                raise USCAPIError(
-                    f"Unexpected course response for {normalized} "
-                    f"in term {term_code}"
+            try:
+                sections, unreadable = self._parse_sections(
+                    course, normalized, previous=last[1] if last else []
                 )
-            sections = self._parse_sections(course, normalized)
+            except Exception as exc:
+                # Whatever shape this is, it is this course's problem only.
+                raise USCBadReply(
+                    f"Unexpected course response for {normalized} "
+                    f"in term {term_code} ({type(exc).__name__})"
+                ) from exc
             with self._lock:
+                (self.partly_unreadable.add if unreadable
+                 else self.partly_unreadable.discard)(key)
                 self._parsed.pop(key, None)
                 self._parsed[key] = (body, sections)
                 while len(self._parsed) > SECTIONS_CACHE_ENTRIES:
@@ -554,37 +607,34 @@ class USCClient:
 
     @staticmethod
     def _parse_sections(
-        course: dict[str, Any], normalized: str
-    ) -> list[SectionInfo]:
+        course: dict[str, Any], normalized: str,
+        previous: list[SectionInfo] | tuple[SectionInfo, ...] = (),
+    ) -> tuple[list[SectionInfo], int]:
+        """Parse every section that can be, and count those that can't. Seats
+        must make sense; anything else malformed is just left blank."""
         course_name = str(course.get("fullCourseName") or normalized)
+        rows = course.get("sections") or []
+        if not isinstance(rows, list):
+            raise TypeError("sections is not a list")
         sections: list[SectionInfo] = []
-
-        for section in course.get("sections") or []:
-            schedule = section.get("schedule")
-            instructors = [
-                f"{i.get('firstName') or ''} {i.get('lastName') or ''}".strip()
-                for i in (section.get("instructors") or [])
-                if i
-            ]
-            sections.append(
-                SectionInfo(
-                    section_id=str(section.get("sisSectionId") or ""),
-                    course_code=normalized,
-                    course_name=course_name,
-                    registered_seats=int(section.get("registeredSeats") or 0),
-                    total_seats=int(section.get("totalSeats") or 0),
-                    is_cancelled=bool(section.get("isCancelled")),
-                    is_full=bool(section.get("isFull")),
-                    link_code=section.get("linkCode"),
-                    section_type=section.get("rnrMode"),
-                    schedule_text=_format_schedule(schedule),
-                    units=", ".join(section.get("units") or []) or None,
-                    instructors=[name for name in instructors if name],
-                    has_d_clearance=bool(section.get("hasDClearance")),
-                    meetings=_parse_meetings(schedule),
-                )
+        unreadable = 0
+        for row in rows:
+            try:
+                sections.append(_parse_section(row, normalized, course_name))
+            except Exception:
+                unreadable += 1
+                # Not the same as gone from the schedule: keep what we last
+                # knew, so nobody is told the section was dropped.
+                sid = str(row.get("sisSectionId")) if isinstance(row, dict) else ""
+                sections.extend(s for s in previous if s.section_id == sid)
+        if unreadable:
+            logger.warning(
+                "%d of %d sections of %s unreadable",
+                unreadable, len(rows), normalized,
             )
-        return sections
+            if not sections:
+                raise ValueError("no readable sections")
+        return sections, unreadable
 
     def get_section(
         self,

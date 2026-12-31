@@ -679,8 +679,38 @@ class Storage:
                 yield conn
                 conn.commit()
             except BaseException:
-                conn.rollback()
+                # Start over with a new connection rather than reuse a bad one.
+                self._watch_pool.clear()
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
                 raise
+
+    def back_up(self, keep: int = 3) -> str | None:
+        """Copy the live database to ``backups/``, one file a day. Returns what
+        went wrong, or None. A copy that fails its check replaces nothing."""
+        folder = self.db_path.parent / "backups"
+        draft = folder / "draft.db"
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            draft.unlink(missing_ok=True)
+            draft.touch(mode=0o600)
+            source, copy = self._open_connection(), sqlite3.connect(draft)
+            try:
+                source.backup(copy)
+                verdict = str(copy.execute("PRAGMA quick_check").fetchone()[0])
+            finally:
+                source.close()
+                copy.close()
+            if verdict != "ok":
+                return f"The database is damaged ({verdict[:120]})."
+            draft.replace(folder / f"alarm-{utc_now()[:10]}.db")
+            for old in sorted(folder.glob("alarm-*.db"))[:-keep]:
+                old.unlink()
+        except (OSError, sqlite3.Error) as exc:
+            return f"{type(exc).__name__}: {exc}."
+        return None
 
     def data_version(self) -> int:
         """A number that changes whenever anything in the database does.

@@ -42,7 +42,7 @@ from urllib.parse import urlsplit
 AUDIT_DAYS = 7
 # Change this in a release that should be measured: the first start afterwards
 # begins a new week. Restarts within the week carry on with the same run.
-AUDIT_RUN = "1.14.0"
+AUDIT_RUN = "1.15.0"
 WINDOW_SECONDS = 10 * 60
 SAMPLE_SECONDS = 5 * 60
 MAX_FILE_BYTES = 40 * 1024 * 1024

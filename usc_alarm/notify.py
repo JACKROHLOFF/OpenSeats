@@ -295,6 +295,9 @@ class Notifier:
         )
         return self._publish(title, message, priority="default", tags="warning,usc")
 
+    def notify_owner(self, title: str, body: str) -> NotifyResult:
+        return self._publish(title, body, priority="high", tags="wrench")
+
     def send_test(self) -> NotifyResult:
         return self._publish(
             "OpenSeats test",
@@ -342,6 +345,26 @@ class EmailNotifier:
         except (OSError, UnicodeError) as exc:
             logger.exception("SMTP send failed")
             return NotifyResult(False, str(exc))
+
+    @staticmethod
+    def check_sign_in(smtp: SmtpConfig) -> NotifyResult:
+        """Sign in and leave without sending anything."""
+        try:
+            with smtplib.SMTP(smtp.host, smtp.port, timeout=20) as server:
+                server.starttls()
+                server.login(smtp.user, smtp.password)
+            return NotifyResult(True, "ok")
+        except smtplib.SMTPAuthenticationError as exc:
+            return NotifyResult(
+                False,
+                f"The mail server rejected the password ({exc.smtp_code}). "
+                "For Gmail, make a new app password.",
+            )
+        except (OSError, UnicodeError, smtplib.SMTPException) as exc:
+            return NotifyResult(False, f"{type(exc).__name__}: {exc}")
+
+    def notify_owner(self, title: str, body: str) -> NotifyResult:
+        return self._send(title, body)
 
     def notify_seat_open(
         self,
@@ -593,6 +616,15 @@ class AlertDelivery:
             lambda channel: channel.notify_no_longer_listed(
                 course_code, section_ids, term_code
             ),
+        )
+
+    def notify_owner(self, title: str, body: str) -> NotifyResult:
+        """Tell the root admin about a problem with the site itself."""
+        owner = self.storage.get_root_admin()
+        if owner is None:
+            return NotifyResult(False, "no root admin")
+        return self._deliver(
+            owner, lambda channel: channel.notify_owner(title, body)
         )
 
     def send_test(self, watcher: Watcher) -> NotifyResult:

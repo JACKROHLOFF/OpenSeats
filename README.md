@@ -23,6 +23,7 @@ Python, Flask and SQLite. Pages are rendered on the server with one stylesheet a
 | --- | --- |
 | `usc_alarm/poller.py` | Background loop that checks seat counts and sends alerts |
 | `usc_alarm/usc_api.py` | Client for USC's public class schedule |
+| `usc_alarm/guardian.py` | Restarts stuck checks, warns the administrator, backs up the database |
 | `usc_alarm/notify.py` | Email and [ntfy](https://ntfy.sh) push messages |
 | `usc_alarm/storage.py` | Database and settings |
 | `usc_alarm/planner/` | Degree requirements, prerequisites and term planning |
@@ -30,6 +31,7 @@ Python, Flask and SQLite. Pages are rendered on the server with one stylesheet a
 
 - **One request per class.** People watching the same class share a check, and requests to USC are spaced out.
 - **One slow class never holds up the rest.** A request that stalls is retried after the others. Checks slow down only when USC itself stops answering.
+- **It says when it's broken.** A guardian restarts stuck checks and tells the administrator if USC stops answering, a class can't be read, or the email password stops working. `/healthz` answers 503 when seats should be getting checked and aren't, so point a free uptime monitor at it.
 - **Quiet checks are nearly free.** If a class and the database haven't changed since the last check, there is nothing to parse, query or save.
 - **One process.** The website and the background loop run together, so there is no queue or separate worker to manage.
 - **The planner says what it can't verify** and leaves a placeholder instead of guessing.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import random
+import sqlite3
 import threading
 import time
 from collections import deque
@@ -30,6 +31,7 @@ from usc_alarm.usc_api import (
     QUICK_TIMEOUT,
     SectionInfo,
     USCAPIError,
+    USCBadReply,
     USCClient,
     USCClientError,
     USCCourseNotFound,
@@ -103,6 +105,7 @@ class _Pass:
 
 @dataclass
 class _Failing:
+    since: float
     checks: int = 0
     logged_at: float | None = None
 
@@ -148,6 +151,8 @@ class Poller:
         )
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        # One poll at a time, even while an old thread is still winding down.
+        self._pass_lock = threading.Lock()
         # Polls in a row in which USC looked down (not just one slow course).
         self._error_backoff = 0
         self._failing: dict[CourseKey, _Failing] = {}
@@ -169,6 +174,11 @@ class Poller:
         self._stats_lock = threading.Lock()
         self._saved_at = 0.0
         self.last_poll_quiet = False
+        # When the next sign of life is due; the guardian acts if it never
+        # comes. And since when USC has answered nothing at all.
+        self._expected_by = time.monotonic()
+        self._silent_since: float | None = None
+        self._delivery_problem: str | None = None
         # Where the last poll stopped early, so the next one starts there and
         # courses late in the list are not starved by repeated outages.
         self._resume_from: tuple[int, str] | None = None
@@ -195,9 +205,13 @@ class Poller:
     def start(self) -> None:
         if self.running:
             return
-        self._stop_event.clear()
+        # A fresh event each time: clearing a shared one would bring back to
+        # life a slow old thread that was told to stop, and two would run.
+        self._stop_event = threading.Event()
+        self._expected_by = time.monotonic()
         self._thread = threading.Thread(
-            target=self._run_loop, name="usc-poller", daemon=True
+            target=self._run_loop, args=(self._stop_event,),
+            name="usc-poller", daemon=True,
         )
         self._thread.start()
         self.started_at = datetime.now(timezone.utc)
@@ -211,12 +225,49 @@ class Poller:
         self.save_progress()
         logger.info("Poller stopped")
 
+    # ------------------------------------------------- what others can ask
+
+    def overdue_seconds(self) -> float:
+        """How late the next sign of life from the poll thread is."""
+        return max(0.0, time.monotonic() - self._expected_by)
+
+    def usc_silent_seconds(self) -> float:
+        """How long USC has answered none of our requests."""
+        since = self._silent_since
+        return 0.0 if since is None else time.monotonic() - since
+
+    def courses_unanswered(self, seconds: float) -> list[str]:
+        """Courses without one usable answer for at least this long."""
+        now = time.monotonic()
+        return sorted(
+            f"{code} (term {term})"
+            for (term, code), state in list(self._failing.items())
+            if now - state.since >= seconds
+        )
+
+    def take_delivery_problem(self) -> str | None:
+        """The latest alert that failed to get through, once."""
+        problem, self._delivery_problem = self._delivery_problem, None
+        return problem
+
+    def _alive(self) -> None:
+        self._expected_by = max(self._expected_by, time.monotonic())
+
+    def _log_event(self, *args, **kwargs) -> None:
+        """The log is a convenience; failing to write it must not cost an
+        alert or end a poll. Every delivery logs, so it also shows progress."""
+        self._alive()
+        try:
+            self.storage.log_event(*args, **kwargs)
+        except Exception:
+            logger.exception("Could not write to the event log")
+
     def poll_once(self) -> None:
         started = time.monotonic()
         watched = self._load_watched()
         seat_courses = watched.seat_courses
         new_section_courses = watched.new_section_courses
-        absences, missing = watched.absences, watched.missing
+        missing = watched.missing
         run = _Pass()
         self._recheck_cache = {}
 
@@ -234,29 +285,40 @@ class Poller:
                 if pause > 0:
                     time.sleep(pause)
             self._tried_at[key] = time.monotonic()
+            self._alive()
             try:
                 run.api_calls += 1
                 sections = self._fetch(key, quick=failed_at is None)
             except USCCourseNotFound:
                 failures_in_a_row = 0
                 run.answered += 1
-                self._failing.pop(key, None)
                 self._settled.pop(key, None)
                 if key in seat_courses:
                     run.worked = True
-                    self._process_missing_course(
-                        key, missing, run,
-                        also_watched_for_new=key in new_section_courses,
+                    self._guarded(
+                        key, run,
+                        lambda: self._process_missing_course(
+                            key, missing, run,
+                            also_watched_for_new=key in new_section_courses,
+                        ),
                     )
                 else:
                     # A new-section watch on a course USC hasn't posted yet
                     # is expected.
+                    self._failing.pop(key, None)
                     run.absent.append(key)
                 continue
             except USCRateLimited as exc:
                 self._note_failed(key, exc, run)
                 self._stop_pass(key, run)
                 break
+            except USCBadReply as exc:
+                # USC is up; this one answer is no good, and asking again
+                # would only get it again.
+                failures_in_a_row = 0
+                run.answered += 1
+                self._note_failed(key, exc, run)
+                continue
             except USCAPIError as exc:
                 failures_in_a_row += 1
                 final = failed_at is not None or isinstance(exc, USCClientError)
@@ -267,7 +329,7 @@ class Poller:
                         self._note_failed(key, exc, run)
                     self._stop_pass(key, run)
                     if self._error_backoff == 0:
-                        self.storage.log_event(
+                        self._log_event(
                             "warning",
                             "poll",
                             f"Stopped this check after {failures_in_a_row} "
@@ -279,26 +341,12 @@ class Poller:
                 continue
             failures_in_a_row = 0
             run.answered += 1
-            self._failing.pop(key, None)
-            self._missing_recheck_at.pop(key, None)
-            settled = self._settled.get(key)
-            if (
-                settled is not None
-                and time.monotonic() < settled.until
-                and settled.sections == sections
-            ):
-                self.storage.touch_checked(settled.section_refs)
-                continue
-            self._settled.pop(key, None)
-            run.worked = True
-            settled = self._process_course(key, sections, missing, run)
-            if key in new_section_courses:
-                since = absences.get(key)
-                if since is not None:
-                    self._settle_absence(*key, since)
-                run.notifications += self._process_new_sections(*key, sections)
-            if settled is not None:
-                self._settled[key] = settled
+            self._guarded(
+                key, run,
+                lambda: self._process_listing(
+                    key, sections, watched, run
+                ),
+            )
 
         for term_code, course_code in run.absent:
             if (term_code, course_code) in self._settled_absent:
@@ -307,6 +355,12 @@ class Poller:
             self._note_absent_course(
                 term_code, course_code, reload_suspected=run.reload_suspected
             )
+
+        now = time.monotonic()
+        if run.answered or not run.api_calls:
+            self._silent_since = None
+        elif self._silent_since is None:
+            self._silent_since = now
 
         # Forget sections and courses nobody watches any more.
         if self._missing_checks:
@@ -342,7 +396,56 @@ class Poller:
             not self.last_poll_quiet
             or time.monotonic() - self._saved_at >= FULL_CHECK_SECONDS
         ):
-            self.save_progress()
+            try:
+                self.save_progress()
+            except sqlite3.Error:
+                logger.exception("Could not save poll counters")
+
+    def _guarded(
+        self, key: CourseKey, run: _Pass, work: Callable[[], None]
+    ) -> None:
+        """Do one course's work. If it breaks, only that course is affected,
+        and the next check does it again from the start."""
+        try:
+            work()
+        except Exception as exc:
+            logger.exception("Processing failed for %s term %s", key[1], key[0])
+            self._settled.pop(key, None)
+            self._note_failed(key, exc, run)
+            return
+        if key in getattr(self.usc_client, "partly_unreadable", ()):
+            self._note_failed(
+                key, USCBadReply("some sections could not be read"), run
+            )
+        else:
+            self._failing.pop(key, None)
+
+    def _process_listing(
+        self,
+        key: CourseKey,
+        sections: list[SectionInfo],
+        watched: _Watched,
+        run: _Pass,
+    ) -> None:
+        self._missing_recheck_at.pop(key, None)
+        settled = self._settled.get(key)
+        if (
+            settled is not None
+            and time.monotonic() < settled.until
+            and settled.sections == sections
+        ):
+            self.storage.touch_checked(settled.section_refs)
+            return
+        self._settled.pop(key, None)
+        run.worked = True
+        settled = self._process_course(key, sections, watched.missing, run)
+        if key in watched.new_section_courses:
+            since = watched.absences.get(key)
+            if since is not None:
+                self._settle_absence(*key, since)
+            run.notifications += self._process_new_sections(*key, sections)
+        if settled is not None:
+            self._settled[key] = settled
 
     def save_progress(self) -> None:
         """Write counters and check times held in memory. Safe to call from
@@ -354,12 +457,14 @@ class Poller:
             self.storage.save_poll_progress(stats)
 
     def _load_watched(self) -> _Watched:
-        # Read the version first: a change that lands while we are loading, or
-        # any time later, makes the next poll load again.
-        version = self.storage.data_version()
-        if self._watched is None or version != self._watched_version:
+        try:
+            # Read the version first: a change that lands while we are loading,
+            # or any time later, makes the next poll load again.
+            version = self.storage.data_version()
+            if self._watched is not None and version == self._watched_version:
+                return self._watched
             new_section_courses = set(self.storage.course_watch_courses())
-            self._watched = _Watched(
+            watched = _Watched(
                 seat_courses=set(self.storage.tracked_courses()),
                 new_section_courses=new_section_courses,
                 listened=self.storage.listened_courses(),
@@ -368,10 +473,19 @@ class Poller:
                 ),
                 missing=self.storage.missing_sections(),
             )
-            self._watched_version = version
+        except sqlite3.Error:
+            if self._watched is None:
+                raise
+            # Busy or briefly unreadable. The list from last time is far
+            # better than not checking; look again next time.
+            logger.exception("Could not load watches; using the last list")
+            self._watched_version = None
             self._settled.clear()
-            self._settled_absent.clear()
-        return self._watched
+            return self._watched
+        self._watched, self._watched_version = watched, version
+        self._settled.clear()
+        self._settled_absent.clear()
+        return watched
 
     def _courses_due(self, watched: _Watched) -> list[CourseKey]:
         """Courses to check now, starting where an interrupted poll stopped."""
@@ -413,7 +527,7 @@ class Poller:
         self._resume_from = key
 
     def _note_failed(
-        self, key: CourseKey, exc: USCAPIError, run: _Pass
+        self, key: CourseKey, exc: Exception, run: _Pass
     ) -> None:
         """This poll got no answer for a course. Log it if it keeps happening,
         or at once if USC answered nothing at all."""
@@ -422,9 +536,9 @@ class Poller:
         logger.warning(
             "Fetch failed for %s term %s: %s", course_code, term_code, exc
         )
-        state = self._failing.setdefault(key, _Failing())
-        state.checks += 1
         now = time.monotonic()
+        state = self._failing.setdefault(key, _Failing(since=now))
+        state.checks += 1
         if state.logged_at is None:
             if state.checks < FAILURES_TO_LOG and run.answered:
                 return
@@ -434,7 +548,7 @@ class Poller:
         repeated = (
             f" ({state.checks} checks in a row)" if state.checks > 1 else ""
         )
-        self.storage.log_event(
+        self._log_event(
             "error",
             "poll",
             f"USC API error for {course_code} (term {term_code}){repeated}: "
@@ -597,7 +711,7 @@ class Poller:
             )
             message = f"{what} no longer listed by USC."
             logger.warning(message)
-            self.storage.log_event("warning", "poll", message)
+            self._log_event("warning", "poll", message)
         due = [
             t for t in tracked_sections
             if self._missing_confirmed(t.id, missing)
@@ -646,7 +760,7 @@ class Poller:
             if result.success:
                 sent += 1
                 self._missing_told.update(w.watch_id for w, _ in rows)
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "alert",
                     f"No-longer-listed alert sent for {course_code} "
@@ -683,7 +797,7 @@ class Poller:
             self._missing_checks.pop(ref, None)
         if any(missing[ref].alerted_at for ref in refs):
             term_code, course_code = key
-            self.storage.log_event(
+            self._log_event(
                 "info", "poll",
                 f"{course_code} (term {term_code}) is listed by USC again.",
             )
@@ -829,7 +943,7 @@ class Poller:
                     )
 
             if clearance_removal_candidate:
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "watch",
                     f"{section.course_code} section {section.section_id} "
@@ -851,7 +965,7 @@ class Poller:
                 )
 
             if section.is_cancelled and not was_cancelled:
-                self.storage.log_event(
+                self._log_event(
                     "warning",
                     "watch",
                     f"{section.course_code} section {section.section_id} "
@@ -865,7 +979,7 @@ class Poller:
                 self.storage.clear_cancel_alert_pending_for_section(tracked.id)
                 self.storage.clear_notified_for_section(tracked.id)
                 watchers = self.storage.watchers_for_section(tracked.id)
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "watch",
                     f"{section.course_code} section {section.section_id} "
@@ -880,7 +994,7 @@ class Poller:
 
             elif section.is_open:
                 if not was_open and not first_check:
-                    self.storage.log_event(
+                    self._log_event(
                         "info",
                         "watch",
                         f"Seat opened in {section.course_code} section "
@@ -892,7 +1006,7 @@ class Poller:
             elif was_open and not section.is_open:
                 if any(w.last_notified_open for w in watchers):
                     self.storage.clear_notified_for_section(tracked.id)
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "watch",
                     f"{section.course_code} section {section.section_id} "
@@ -900,7 +1014,7 @@ class Poller:
                     f"({section.registered_seats}/{section.total_seats}).",
                 )
             elif fetched_open:
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "watch",
                     f"Seat in {section.course_code} {section.section_id} "
@@ -914,7 +1028,7 @@ class Poller:
                 section.course_code,
                 section.section_id,
             )
-            self.storage.log_event(
+            self._log_event(
                 "error",
                 "alert",
                 f"Unexpected notify error for {section.course_code} "
@@ -976,10 +1090,17 @@ class Poller:
 
         sent = 0
         for (watcher, kind), result in self._send_side_by_side(send, due):
+            self._alive()
+            if result.problem or not result.success:
+                self._delivery_problem = (
+                    f"The seat alert for {section.course_code} "
+                    f"{section.section_id} to {watcher.username}: "
+                    f"{result.problem or result.message}"
+                )
             if result.success:
                 sent += 1
                 self.storage.mark_watch_notified(watcher.watch_id)
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "alert",
                     f"{'Reminder' if kind == 'reminder' else 'Seat-open alert'} "
@@ -990,7 +1111,7 @@ class Poller:
                     username=watcher.username,
                 )
             else:
-                self.storage.log_event(
+                self._log_event(
                     "error",
                     "alert",
                     f"Failed to send alert for {section.course_code} "
@@ -1047,7 +1168,7 @@ class Poller:
             if ok:
                 sent += 1
                 self.storage.clear_cancel_alert_pending(watcher.watch_id)
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "alert",
                     f"Cancellation alert sent for {section.course_code} "
@@ -1056,7 +1177,7 @@ class Poller:
                     username=watcher.username,
                 )
             else:
-                self.storage.log_event(
+                self._log_event(
                     "error",
                     "alert",
                     f"Failed to send cancel alert for {section.course_code} "
@@ -1097,7 +1218,7 @@ class Poller:
                 logger.exception(
                     "D-clearance notify crashed for watch %s", watcher.watch_id
                 )
-                self.storage.log_event(
+                self._log_event(
                     "error",
                     "alert",
                     f"Failed to send D-clearance removal alert for "
@@ -1109,7 +1230,7 @@ class Poller:
             if result.success:
                 sent += 1
                 self.storage.clear_d_clearance_alert_pending(watcher.watch_id)
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "alert",
                     f"D-clearance removal alert sent for "
@@ -1118,7 +1239,7 @@ class Poller:
                     username=watcher.username,
                 )
             else:
-                self.storage.log_event(
+                self._log_event(
                     "error",
                     "alert",
                     f"Failed to send D-clearance removal alert for "
@@ -1193,7 +1314,7 @@ class Poller:
                 term_code, course_code, sections, course_name=course_name
             )
             if new_ids:
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "watch",
                     f"New section(s) in {course_code} (term {term_code}): "
@@ -1206,7 +1327,7 @@ class Poller:
             logger.exception(
                 "New-section check failed for %s term %s", course_code, term_code
             )
-            self.storage.log_event(
+            self._log_event(
                 "error",
                 "alert",
                 f"Unexpected new-section check error for {course_code} "
@@ -1264,7 +1385,7 @@ class Poller:
                     [s.section_id for s in ready],
                     delivered=True,
                 )
-                self.storage.log_event(
+                self._log_event(
                     "info",
                     "alert",
                     f"New-section alert sent for {course_code}: {label}.",
@@ -1272,7 +1393,7 @@ class Poller:
                     username=watcher.username,
                 )
             else:
-                self.storage.log_event(
+                self._log_event(
                     "error",
                     "alert",
                     f"Failed to send new-section alert for {course_code} "
@@ -1317,20 +1438,30 @@ class Poller:
             logger.exception("Purge failed")
         release_free_memory()
 
-    def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
+    def _run_loop(self, stop: threading.Event | None = None) -> None:
+        stop = stop or self._stop_event
+        while not stop.is_set():
             started = time.monotonic()
+            self._expected_by = started
             try:
-                if not self.paused:
-                    self.poll_once()
-                self._maybe_purge()
+                with self._pass_lock:
+                    if stop.is_set():
+                        break
+                    if not self.paused:
+                        self.poll_once()
+                    else:
+                        self._silent_since = None
+                    self._maybe_purge()
             except Exception:
                 logger.exception("Unexpected poller error")
                 self._error_backoff = min(
                     self._error_backoff + 1, MAX_BACKOFF_STEPS
                 )
-
-            if self._stop_event.wait(
-                self._poll_interval(time.monotonic() - started)
-            ):
+            try:
+                wait = self._poll_interval(time.monotonic() - started)
+            except Exception:  # reading the setting failed: any pace will do
+                logger.exception("Could not work out the next check")
+                wait = float(MIN_POLL_INTERVAL)
+            self._expected_by = time.monotonic() + wait
+            if stop.wait(wait):
                 break
