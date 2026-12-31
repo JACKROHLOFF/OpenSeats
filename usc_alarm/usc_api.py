@@ -23,6 +23,11 @@ USER_AGENT = (
 # at most 11 s per course, and the next poll, 15 s later, tries again.
 DEFAULT_TIMEOUT = (5, 5)  # connect, read (seconds)
 MAX_RETRIES = 2
+# The poller makes one short try per course and returns to any that stalled at
+# the end of the pass. In the same audit 99.7% of answers took under 2.5 s, and
+# an immediate retry of a stalled request stalled again 46% of the time, so
+# waiting on the spot held up every other course for up to 11 s for nothing.
+QUICK_TIMEOUT = (3, 3)
 # classes.usc.edu sits behind Cloudflare. Keep traffic unremarkable: never
 # two requests closer together than this, from any thread of this process.
 MIN_REQUEST_GAP_SECONDS = 0.25
@@ -353,6 +358,8 @@ class USCClient:
         params: dict[str, Any] | None = None,
         *,
         definitive_absence: USCCourseNotFound | None = None,
+        attempts: int = MAX_RETRIES,
+        timeout: float | tuple[float, float] | None = None,
     ) -> Any:
         """Fetch JSON, optionally recognizing endpoint-specific absence.
 
@@ -364,10 +371,12 @@ class USCClient:
         url = f"{self.base_url}{path}"
         last_error: Exception | None = None
 
-        for attempt in range(MAX_RETRIES):
+        for attempt in range(attempts):
             self._wait_turn()
             try:
-                response = self.session.get(url, params=params, timeout=self.timeout)
+                response = self.session.get(
+                    url, params=params, timeout=timeout or self.timeout
+                )
                 if response.status_code in RATE_LIMIT_STATUSES or (
                     response.status_code == 503
                     and (getattr(response, "headers", None) or {}).get(
@@ -403,10 +412,13 @@ class USCClient:
                 raise
             except (requests.RequestException, USCAPIError) as exc:
                 last_error = exc
-                if attempt < MAX_RETRIES - 1:
+                if attempt < attempts - 1:
                     time.sleep(2**attempt)
 
-        raise USCAPIError(f"Failed after {MAX_RETRIES} attempts: {last_error}") from last_error
+        raise USCAPIError(
+            f"Failed after {attempts} attempt{'' if attempts == 1 else 's'}: "
+            f"{last_error}"
+        ) from last_error
 
     @staticmethod
     def _parse_terms(data: Any) -> list[TermInfo]:
@@ -445,7 +457,9 @@ class USCClient:
         """
         return self._cached_terms("/api/Terms/All")
 
-    def get_course(self, term_code: int, course_code: str) -> dict[str, Any]:
+    def get_course(
+        self, term_code: int, course_code: str, **request: Any
+    ) -> dict[str, Any]:
         normalized = normalize_course_code(course_code)
         not_found = USCCourseNotFound(
             f"Course {normalized} not found for term {term_code}"
@@ -454,6 +468,7 @@ class USCClient:
             "/api/Courses/Course",
             params={"termCode": term_code, "courseCode": normalized},
             definitive_absence=not_found,
+            **request,
         )
         if not isinstance(course, dict):
             raise USCAPIError(
@@ -487,10 +502,13 @@ class USCClient:
             while len(cache) > SECTIONS_CACHE_ENTRIES:
                 cache.pop(next(iter(cache)))
 
-    def get_sections(self, term_code: int, course_code: str) -> list[SectionInfo]:
+    def get_sections(
+        self, term_code: int, course_code: str, **request: Any
+    ) -> list[SectionInfo]:
+        """A fresh listing. ``request`` may set ``attempts`` and ``timeout``."""
         key = (int(term_code), normalize_course_code(course_code))
         try:
-            sections = self._fetch_sections(term_code, course_code)
+            sections = self._fetch_sections(term_code, course_code, **request)
         except USCCourseNotFound as exc:
             self._remember_sections(key, exc)
             raise
@@ -498,9 +516,9 @@ class USCClient:
         return list(sections)
 
     def _fetch_sections(
-        self, term_code: int, course_code: str
+        self, term_code: int, course_code: str, **request: Any
     ) -> list[SectionInfo]:
-        course = self.get_course(term_code, course_code)
+        course = self.get_course(term_code, course_code, **request)
         normalized = normalize_course_code(course_code)
         course_name = str(course.get("fullCourseName") or normalized)
         sections: list[SectionInfo] = []

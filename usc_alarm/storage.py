@@ -14,6 +14,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -30,6 +31,10 @@ DEFAULT_DB_PATH = Path("data/alarm.db")
 SCHEMA_VERSION = 18
 # Idle database connections kept for reuse (web threads + poller + jobs).
 POOL_MAX_IDLE = 8
+# Settings are read many times per page and per check but change a few times a
+# month. Writes through this object show at once; one made by another process
+# (a maintenance script) shows within this long.
+SETTINGS_CACHE_SECONDS = 2.0
 
 ALERT_SUBJECT_MAX_CHARS = 80
 ALERT_BODY_MAX_CHARS = 400
@@ -387,6 +392,15 @@ class TrackedSection:
     schedule_text: str = ""
 
 
+@dataclass(frozen=True)
+class MissingSection:
+    """A watched section USC's schedule no longer lists."""
+
+    section_ref: int
+    missing_since: str
+    alerted_at: str | None
+
+
 @dataclass
 class WatchView:
     """A user's watch joined with the shared section state."""
@@ -415,6 +429,8 @@ class WatchView:
     custom_body: str | None = None
     course_custom_subject: str = ""
     course_custom_body: str = ""
+    # USC's schedule stopped listing it (confirmed), so its counts are old.
+    unlisted: bool = False
 
     @property
     def resolved_custom_subject(self) -> str:
@@ -575,6 +591,10 @@ class Storage:
         # it blocks nothing; the WAL is still checkpointed as it grows.
         self._pool: list[sqlite3.Connection] = []
         self._pool_lock = threading.Lock()
+        self._settings_lock = threading.Lock()
+        self._settings_cache: dict[str, str] | None = None
+        self._settings_read_at = 0.0
+        self._settings_writes = 0
         self._pool_finalizer = weakref.finalize(
             self, Storage._close_all, self._pool, self._pool_lock
         )
@@ -692,6 +712,13 @@ class Storage:
                 );
                 CREATE INDEX IF NOT EXISTS idx_watches_section
                     ON watches(section_ref);
+
+                CREATE TABLE IF NOT EXISTS missing_sections (
+                    section_ref INTEGER PRIMARY KEY
+                        REFERENCES tracked_sections(id) ON DELETE CASCADE,
+                    missing_since TEXT NOT NULL,
+                    alerted_at TEXT
+                );
 
                 CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1164,12 +1191,32 @@ class Storage:
 
     # ------------------------------------------------------------- settings
 
-    def get_setting(self, key: str, default: str | None = None) -> str | None:
+    def _cached_settings(self) -> dict[str, str]:
+        """Every setting, from memory when fresh. Callers must not change it."""
+        now = time.monotonic()
+        with self._settings_lock:
+            cached, writes = self._settings_cache, self._settings_writes
+            if (
+                cached is not None
+                and now - self._settings_read_at < SETTINGS_CACHE_SECONDS
+            ):
+                return cached
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT value FROM settings WHERE key = ?", (key,)
-            ).fetchone()
-        return default if row is None else str(row["value"])
+            rows = conn.execute("SELECT key, value FROM settings").fetchall()
+        fresh = {str(row["key"]): str(row["value"]) for row in rows}
+        with self._settings_lock:
+            # A write that landed while we were reading wins.
+            if writes == self._settings_writes:
+                self._settings_cache, self._settings_read_at = fresh, now
+        return fresh
+
+    def _settings_changed(self) -> None:
+        with self._settings_lock:
+            self._settings_cache = None
+            self._settings_writes += 1
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        return self._cached_settings().get(key, default)
 
     def set_setting(self, key: str, value: str) -> None:
         with self._connect() as conn:
@@ -1180,11 +1227,10 @@ class Storage:
                 """,
                 (key, value),
             )
+        self._settings_changed()
 
     def get_settings(self) -> dict[str, str]:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT key, value FROM settings").fetchall()
-        return {str(row["key"]): str(row["value"]) for row in rows}
+        return dict(self._cached_settings())
 
     def _smtp_password_path(self) -> Path:
         return self.db_path.parent / SMTP_PASSWORD_FILE
@@ -1249,6 +1295,7 @@ class Storage:
                     """,
                     (key, value),
                 )
+        self._settings_changed()
         if password:
             path = self._smtp_password_path()
             path.write_text("".join(password.split()))
@@ -2481,9 +2528,11 @@ class Storage:
             t.is_cancelled, t.is_open, t.has_d_clearance, t.last_checked,
             t.instructors_json, t.schedule_text,
             c.custom_subject AS course_custom_subject,
-            c.custom_body AS course_custom_body
+            c.custom_body AS course_custom_body,
+            m.alerted_at IS NOT NULL AS unlisted
         FROM watches w
         JOIN tracked_sections t ON t.id = w.section_ref
+        LEFT JOIN missing_sections m ON m.section_ref = t.id
         LEFT JOIN watch_alert_copy c
           ON c.user_id = w.user_id
          AND c.term_code = t.term_code
@@ -2750,6 +2799,54 @@ class Storage:
             conn.execute(
                 "UPDATE watches SET last_notified_open = NULL WHERE section_ref = ?",
                 (section_ref,),
+            )
+
+    def missing_sections(self) -> dict[int, MissingSection]:
+        """Watched sections USC does not list right now, by section_ref."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT section_ref, missing_since, alerted_at "
+                "FROM missing_sections"
+            ).fetchall()
+        return {
+            int(r["section_ref"]): MissingSection(
+                int(r["section_ref"]), str(r["missing_since"]), r["alerted_at"]
+            )
+            for r in rows
+        }
+
+    def note_sections_missing(self, section_refs: Sequence[int]) -> None:
+        """Start the clock on sections that just dropped off the schedule."""
+        now = utc_now()
+        with self._connect() as conn:
+            # Selecting from tracked_sections skips one unwatched just now.
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO missing_sections (section_ref, missing_since)
+                SELECT id, ? FROM tracked_sections WHERE id = ?
+                """,
+                [(now, ref) for ref in section_refs],
+            )
+
+    def mark_missing_alerted(self, section_refs: Sequence[int]) -> None:
+        """Watchers have been told. Their seat alarm is armed again, so a
+        section that comes back with a seat alerts even if it had before."""
+        now = utc_now()
+        with self._connect() as conn:
+            conn.executemany(
+                "UPDATE missing_sections SET alerted_at = ? WHERE section_ref = ?",
+                [(now, ref) for ref in section_refs],
+            )
+            conn.executemany(
+                "UPDATE watches SET last_notified_open = NULL WHERE section_ref = ?",
+                [(ref,) for ref in section_refs],
+            )
+
+    def clear_sections_missing(self, section_refs: Sequence[int]) -> None:
+        with self._connect() as conn:
+            conn.executemany(
+                "DELETE FROM missing_sections WHERE section_ref = ?",
+                [(ref,) for ref in section_refs],
             )
 
     @staticmethod
@@ -4775,6 +4872,7 @@ class Storage:
                 if "course_custom_body" in keys
                 else ""
             ),
+            unlisted=bool(row["unlisted"]) if "unlisted" in keys else False,
         )
 
 

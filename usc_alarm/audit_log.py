@@ -1,4 +1,7 @@
-"""One-shot performance audit: measure the live server for a week, then stop.
+"""Performance audit: measure the live server for a week, then stop.
+
+A run starts by itself when a release changes ``AUDIT_RUN``, or from the Root
+page. The run before it is kept as ``audit-previous.jsonl``.
 
 Temporary by design. ``install`` hooks into the app from the outside (Flask
 hooks, a WSGI wrapper, and wrappers around storage, outbound HTTP, SMTP, the
@@ -37,20 +40,27 @@ from typing import Any
 from urllib.parse import urlsplit
 
 AUDIT_DAYS = 7
+# Change this in a release that should be measured: the first start afterwards
+# begins a new week. Restarts within the week carry on with the same run.
+AUDIT_RUN = "1.13.0"
 WINDOW_SECONDS = 10 * 60
 SAMPLE_SECONDS = 5 * 60
 MAX_FILE_BYTES = 40 * 1024 * 1024
 SLOW_KEEP = 12
 # Sampling profiler: how often to look at every thread's stack, how many app
 # frames to keep per sample, and how many distinct stacks to report.
-PROFILE_INTERVAL_S = 0.1
+# Twice a second is plenty over a week; ten times a second made the audit
+# itself two thirds of the CPU it measured (Nov 2026).
+PROFILE_INTERVAL_S = 0.5
 PROFILE_DEPTH = 6
 PROFILE_MAX_KEYS = 4000
 PROFILE_TOP = 150
 # Format 2 (1.11.6) adds: usc_fetches, course_check_gaps, stalest_course_s,
 # inflight_max, slow_storage, per-host connection reuse and idle time, and
 # per-thread CPU, CPU steal/iowait, pressure stall and disk I/O in samples.
-EXPORT_FORMAT = "coursepilot-audit-2"
+# Format 3 (1.13.0) adds: alert_lag, seat_changes, usc_cache, poll_shape, and a
+# correct new/reused split for connections (format 2 always said "reused").
+EXPORT_FORMAT = "coursepilot-audit-3"
 SLOW_STORAGE_MS = 50
 USC_HOST = "classes.usc.edu"
 # A course the poller hasn't tried for this long is no longer watched and
@@ -129,6 +139,16 @@ class _Window:
         self.course_check_gaps = _timing()
         self.inflight_max = 0
         self.slow_storage: list[dict[str, Any]] = []
+        # USC's answer showing a change → alert accepted by ntfy or email.
+        self.alert_lag = _timing()
+        # How often seat numbers really change, to judge the check interval.
+        self.seat_changes: dict[str, Any] = {
+            "checks": 0, "changed": 0, "gap": _timing(), "by_minute": [0] * 60,
+        }
+        # Is USC (or its cache) serving old answers?
+        self.usc_cache: dict[str, Any] = {"status": {}, "age_s": _timing()}
+        # Polls by how they went: retried, stopped early, slowed down.
+        self.poll_shape: dict[str, int] = {}
 
     def to_json(self) -> dict[str, Any]:
         return _round({
@@ -151,6 +171,10 @@ class _Window:
             "course_check_gaps": self.course_check_gaps,
             "inflight_max": self.inflight_max,
             "slow_storage": sorted(self.slow_storage, key=lambda r: -r["ms"]),
+            "alert_lag": self.alert_lag,
+            "seat_changes": self.seat_changes,
+            "usc_cache": self.usc_cache,
+            "poll_shape": self.poll_shape,
             "profile": {
                 "interval_ms": PROFILE_INTERVAL_S * 1000,
                 "busy_samples": self.profile_samples,
@@ -183,6 +207,13 @@ class Audit:
         self.course_tried: dict[Any, float] = {}
         self.course_checked: dict[Any, float] = {}
         self.host_last_done: dict[str, float] = {}
+        # (term, course) -> what the last listing's seats looked like, when
+        # they last changed, and (poll number, time) of this poll's first
+        # answer. Memory only; never written.
+        self.course_seats: dict[Any, Any] = {}
+        self.course_changed: dict[Any, float] = {}
+        self.course_answered: dict[Any, tuple[int, float]] = {}
+        self.poll_number = 0
         self._threads_last: dict[str, float] = self._thread_cpu() or {}
         self._wall_last_sample = time.monotonic()
         self._stat_last = _read_proc_stat()
@@ -193,13 +224,23 @@ class Audit:
     def _schedule(self) -> tuple[datetime, datetime]:
         started = self.storage.get_setting("audit_started_at", "")
         until = self.storage.get_setting("audit_until", "")
-        if not started or not until:
+        run = self.storage.get_setting("audit_run", "")
+        if not started or not until or run != AUDIT_RUN:
+            self._set_aside_last_run()
             start = _now()
             end = start + timedelta(days=AUDIT_DAYS)
+            self.storage.set_setting("audit_run", AUDIT_RUN)
             self.storage.set_setting("audit_started_at", start.isoformat())
             self.storage.set_setting("audit_until", end.isoformat())
             return start, end
         return datetime.fromisoformat(started), datetime.fromisoformat(until)
+
+    def _set_aside_last_run(self) -> None:
+        try:
+            if self.path.exists():
+                self.path.replace(self.dir / "audit-previous.jsonl")
+        except OSError:
+            logger.exception("Could not set the last audit aside")
 
     @property
     def active(self) -> bool:
@@ -321,6 +362,51 @@ class Audit:
             if last is not None:
                 _add(self.window.course_check_gaps, (now - last) * 1000)
 
+    def record_listing(self, key: Any, sections: Any) -> None:
+        """Did this course's seats change since the poller last looked?"""
+        seats = hash(tuple(
+            (s.section_id, s.registered_seats, s.total_seats, s.is_cancelled)
+            for s in sections
+        ))
+        now = time.monotonic()
+        with self.lock:
+            changes = self.window.seat_changes
+            changes["checks"] += 1
+            before = self.course_seats.get(key)
+            self.course_seats[key] = seats
+            if before is None or before == seats:
+                return
+            changes["changed"] += 1
+            changes["by_minute"][_now().minute] += 1
+            last = self.course_changed.get(key)
+            self.course_changed[key] = now
+            if last is not None:
+                _add(changes["gap"], (now - last) * 1000)
+
+    def record_alert_lag(self, term_code: Any, section: Any) -> None:
+        try:
+            key = (int(term_code), str(section.course_code))
+        except (AttributeError, TypeError, ValueError):
+            return
+        with self.lock:
+            seen = self.course_answered.get(key)
+            if seen is not None and seen[0] == self.poll_number:
+                _add(self.window.alert_lag, (time.monotonic() - seen[1]) * 1000)
+
+    def record_usc_cache(self, headers: Any) -> None:
+        state = str(headers.get("CF-Cache-Status") or "none").upper()[:12]
+        age = str(headers.get("Age") or "")
+        facts = [f"cf:{state}"]
+        for name in ("ETag", "Last-Modified"):
+            if headers.get(name):
+                facts.append(f"has:{name}")
+        with self.lock:
+            cache = self.window.usc_cache
+            for fact in facts:
+                cache["status"][fact] = cache["status"].get(fact, 0) + 1
+            if age.isdigit():
+                _add(cache["age_s"], float(age))
+
     def stalest_course_s(self) -> float | None:
         """Longest any watched course has gone without a good check, right now."""
         now = time.monotonic()
@@ -328,7 +414,9 @@ class Audit:
             for key, at in list(self.course_tried.items()):
                 if now - at > FRESHNESS_FORGET_S:
                     del self.course_tried[key]
-                    self.course_checked.pop(key, None)
+                    for table in (self.course_checked, self.course_seats,
+                                  self.course_changed, self.course_answered):
+                        table.pop(key, None)
             ages = [now - self.course_checked[k] for k in self.course_tried
                     if k in self.course_checked]
             return max(ages) if ages else None
@@ -915,7 +1003,12 @@ def install(app: Any) -> Audit | None:
         pool = None
         made_before = None
         try:
-            pool = self.poolmanager.connection_from_url(prepared.url)
+            # The pool this request will really use: requests keys pools by
+            # TLS settings too, so a lookup by URL alone finds a different one.
+            pool = self.get_connection_with_tls_context(
+                prepared, kwargs.get("verify", True),
+                proxies=kwargs.get("proxies"), cert=kwargs.get("cert"),
+            )
             made_before = pool.num_connections
         except Exception:  # never let measuring break a request
             pool = None
@@ -938,6 +1031,8 @@ def install(app: Any) -> Audit | None:
             raise
         size = response.headers.get("Content-Length")
         note(str(response.status_code), int(size) if size and size.isdigit() else None)
+        if host == USC_HOST:
+            audit.record_usc_cache(response.headers)
         return response
 
     _patch(requests.adapters.HTTPAdapter, "send", timed_send)
@@ -974,6 +1069,8 @@ def install(app: Any) -> Audit | None:
             finally:
                 if audit.active:
                     audit.record_alert(__name, ok, (time.perf_counter() - started) * 1000)
+                    if ok and __name == "notify_seat_open" and len(args) >= 3:
+                        audit.record_alert_lag(args[2], args[1])
 
         _patch(AlertDelivery, name, wrapper)
 
@@ -986,14 +1083,27 @@ def install(app: Any) -> Audit | None:
             with audit.lock:
                 _add(audit.window.poll_gaps, (time.monotonic() - audit.last_poll_start) * 1000)
         audit.last_poll_start = time.monotonic()
+        audit.poll_number += 1
         audit.local.in_poll = True
         try:
             return original_poll(self)
         finally:
             audit.local.in_poll = False
             if audit.active:
+                facts = ["all"]
+                if getattr(self, "_resume_from", None) is not None:
+                    facts.append("stopped_early")
+                if getattr(self, "_failing", None):
+                    facts.append("course_unanswered")
+                if getattr(self, "_error_backoff", 0) > 1:
+                    facts.append("slowed_down")
+                if getattr(self, "_missing_recheck_at", None):
+                    facts.append("course_missing")
                 with audit.lock:
                     _add(audit.window.polls, (time.perf_counter() - started) * 1000)
+                    shape = audit.window.poll_shape
+                    for fact in facts:
+                        shape[fact] = shape.get(fact, 0) + 1
 
     _patch(Poller, "poll_once", timed_poll)
 
@@ -1031,17 +1141,22 @@ def install(app: Any) -> Audit | None:
     # answers. Keys stay in memory.
     original_get_sections = USCClient.get_sections
 
-    def freshness_get_sections(self, term_code, course_code):
+    def freshness_get_sections(self, term_code, course_code, **request):
         if not (audit.active and getattr(audit.local, "in_poll", False)):
-            return original_get_sections(self, term_code, course_code)
+            return original_get_sections(self, term_code, course_code, **request)
         key = (int(term_code), str(course_code))
         audit.record_course_tried(key)
         try:
-            result = original_get_sections(self, term_code, course_code)
+            result = original_get_sections(self, term_code, course_code, **request)
         except USCCourseNotFound:
             audit.record_course_checked(key)
             raise
         audit.record_course_checked(key)
+        # A second fetch in the same poll is the re-check before an alert; the
+        # clock for that alert started at the first.
+        if audit.course_answered.get(key, (0, 0.0))[0] != audit.poll_number:
+            audit.course_answered[key] = (audit.poll_number, time.monotonic())
+        audit.record_listing(key, result)
         return result
 
     _patch(USCClient, "get_sections", freshness_get_sections)
@@ -1092,6 +1207,23 @@ def register_routes(app: Any, root_admin_required: Any) -> None:
         if audit is not None:
             audit.stop()
         flash("Performance audit stopped. Download the file whenever you're ready.", "success")
+        return redirect(url_for("root_portal") + "#audit")
+
+    @app.route("/root/audit/start", methods=["POST"])
+    @root_admin_required
+    def audit_start():
+        """Begin a new week. Measuring hooks go in at startup, so restart."""
+        from usc_alarm import updater
+
+        audit = current()
+        if audit is not None and audit.active:
+            flash("A performance audit is already running.", "error")
+            return redirect(url_for("root_portal") + "#audit")
+        app.storage.set_setting("audit_started_at", "")
+        app.storage.set_setting("audit_until", "")
+        flash("Starting a new 7-day audit. The site restarts for a few "
+              "seconds; refresh to see it running.", "success")
+        updater.schedule_process_exit()
         return redirect(url_for("root_portal") + "#audit")
 
     @app.route("/audit/beacon", methods=["POST"])

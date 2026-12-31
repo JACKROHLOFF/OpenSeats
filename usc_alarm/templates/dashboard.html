@@ -15,7 +15,7 @@
     <div class="label">Watched sections</div>
   </div>
   <div class="tile stat s2">
-    <div class="value">{{ open_count }}</div>
+    <div class="value" id="open-count">{{ open_count }}</div>
     <div class="label">Open right now</div>
   </div>
   <div class="tile stat s2">
@@ -82,7 +82,7 @@
 
     <div class="watch-stack" id="watch-list">
       {% for group in watch_groups %}
-      {% set open_in_group = group.watches | selectattr('is_open') | rejectattr('is_cancelled') | list | length %}
+      {% set open_in_group = group.watches | selectattr('is_open') | rejectattr('is_cancelled') | rejectattr('unlisted') | list | length %}
       <div class="tile panel"
            data-panel="watch-{{ group.term_code }}-{{ group.course_code | replace(' ', '-') }}">
         <div class="panel-head">
@@ -212,6 +212,8 @@
                       <span class="badge paused">Paused</span>
                     {% elif w.last_checked is none %}
                       <span class="badge checking">Checking&hellip;</span>
+                    {% elif w.unlisted %}
+                      <span class="badge cancelled" title="USC's schedule no longer lists this section">Not listed</span>
                     {% elif w.is_cancelled %}
                       <span class="badge cancelled">Cancelled</span>
                     {% elif w.is_open %}
@@ -466,6 +468,9 @@
     } catch (err) {
       return;
     }
+    document.getElementById('open-count').textContent = data.watches.filter(
+      (w) => w.is_open && !w.is_cancelled && !w.unlisted
+    ).length;
     for (const w of data.watches) {
       const row = list.querySelector('tr[data-watch-id="' + w.id + '"]');
       if (!row) continue;
@@ -477,6 +482,8 @@
         html = badge('paused', 'Paused');
       } else if (w.last_checked === 'never') {
         html = badge('checking', 'Checking\u2026');
+      } else if (w.unlisted) {
+        html = badge('cancelled', 'Not listed');
       } else if (w.is_cancelled) {
         html = badge('cancelled', 'Cancelled');
       } else if (w.is_open) {

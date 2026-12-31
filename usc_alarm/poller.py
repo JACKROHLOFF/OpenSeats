@@ -11,20 +11,27 @@ import logging
 import random
 import threading
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable
+from typing import Callable, Iterable
 
-from usc_alarm.notify import AlertDelivery
+from usc_alarm.memory import release_free_memory
+from usc_alarm.notify import AlertDelivery, NotifyResult
 from usc_alarm.storage import (
+    MissingSection,
     Storage,
     TrackedSection,
     Watcher,
     plan_notification,
 )
 from usc_alarm.usc_api import (
+    QUICK_TIMEOUT,
     SectionInfo,
     USCAPIError,
     USCClient,
+    USCClientError,
     USCCourseNotFound,
     USCRateLimited,
 )
@@ -44,9 +51,60 @@ ABSENT_POLLS_TO_CONFIRM = 3
 # real even if fewer checks ran since (poller paused, server restarted), so a
 # course posted in that gap still alerts instead of becoming the start list.
 ABSENT_CONFIRM_SECONDS = 10 * 60
-# USC is down or refusing us if this many courses in a row fail; stop the
+# USC is down or refusing us if this many requests in a row fail; stop the
 # poll there instead of sending every remaining request into the outage.
-CONSECUTIVE_FAILURES_TO_STOP = 2
+CONSECUTIVE_FAILURES_TO_STOP = 3
+# Leave a course that failed alone for this long before its second try.
+RETRY_PAUSE_SECONDS = 1.0
+# Checks are timed from start to start, but never closer together than this.
+MIN_PAUSE_SECONDS = 5
+# Extra wait per failed poll in a row, after the first, up to 25 s.
+BACKOFF_STEP_SECONDS = 5
+MAX_BACKOFF_STEPS = 6
+# One missed check fixes itself 15 s later and isn't worth a log line. A course
+# that fails this many in a row is logged, and then once per this long.
+FAILURES_TO_LOG = 3
+FAILURE_LOG_SECONDS = 3600
+# A watched section has to be gone from USC's schedule for this many checks
+# and this long before its watchers are told. A reload lasts seconds.
+MISSING_CHECKS_TO_CONFIRM = 3
+MISSING_CONFIRM_SECONDS = 10 * 60
+# Stop retrying an undeliverable "no longer listed" alert after this long.
+MISSING_ALERT_TTL_SECONDS = 2 * 24 * 3600
+# How often to look for a whole course once it is confirmed gone.
+MISSING_RECHECK_SECONDS = 120
+# Alerts for one section go out side by side, this many at a time.
+ALERT_WORKERS = 4
+
+CourseKey = tuple[int, str]
+
+
+@dataclass
+class _Pass:
+    """What one poll has seen so far."""
+
+    api_calls: int = 0
+    api_errors: int = 0
+    notifications: int = 0
+    answered: int = 0
+    stopped: bool = False
+    # A course known to exist answering "no such course" means USC is
+    # mid-reload, so no absence seen in this poll counts as evidence.
+    reload_suspected: bool = False
+    absent: list[CourseKey] = field(default_factory=list)
+
+
+@dataclass
+class _Failing:
+    checks: int = 0
+    logged_at: float | None = None
+
+
+def _age_seconds(stamp: str) -> float:
+    at = datetime.fromisoformat(stamp)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - at).total_seconds()
 
 
 class Poller:
@@ -63,8 +121,15 @@ class Poller:
         )
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        # Polls in a row in which USC looked down (not just one slow course).
         self._error_backoff = 0
-        self._missing_reported: set[int] = set()
+        self._failing: dict[CourseKey, _Failing] = {}
+        # Checks since this process started that a section was missing, and
+        # watches already told about it while others are still being retried.
+        self._missing_checks: dict[int, int] = {}
+        self._missing_told: set[int] = set()
+        # Courses confirmed gone → when to look for them again.
+        self._missing_recheck_at: dict[CourseKey, float] = {}
         self._last_purge = 0.0
         # Where the last poll stopped early, so the next one starts there and
         # courses late in the list are not starved by repeated outages.
@@ -111,120 +176,98 @@ class Poller:
         started = time.monotonic()
         seat_courses = set(self.storage.tracked_courses())
         new_section_courses = set(self.storage.course_watch_courses())
-
-        api_calls = 0
-        api_errors = 0
-        notifications = 0
-        had_errors = False
-        absent: list[tuple[int, str]] = []
-        # A course known to exist answering "no such course" means USC is
-        # mid-reload, so no absence seen in this poll counts as evidence.
-        reload_suspected = False
         absences = (
             self.storage.course_absences() if new_section_courses else {}
         )
-
-        courses = sorted(seat_courses | new_section_courses)
-        if self._resume_from is not None:
-            start = next(
-                (i for i, key in enumerate(courses) if key >= self._resume_from),
-                0,
-            )
-            courses = courses[start:] + courses[:start]
-            self._resume_from = None
+        missing = self.storage.missing_sections()
+        run = _Pass()
         self._recheck_cache = {}
-        consecutive_failures = 0
 
-        for term_code, course_code in courses:
+        # Every course gets one short try. One that fails goes to the back of
+        # the line for a second, so a stalled request holds up nobody else.
+        queue: deque[tuple[CourseKey, float | None]] = deque(
+            (key, None)
+            for key in self._courses_due(seat_courses, new_section_courses)
+        )
+        failures_in_a_row = 0
+        while queue:
+            key, failed_at = queue.popleft()
+            if failed_at is not None:
+                pause = failed_at + RETRY_PAUSE_SECONDS - time.monotonic()
+                if pause > 0:
+                    time.sleep(pause)
             try:
-                api_calls += 1
-                sections = self.usc_client.get_sections(term_code, course_code)
-            except USCAPIError as exc:
-                if isinstance(exc, USCCourseNotFound):
-                    consecutive_failures = 0
-                    if (term_code, course_code) not in seat_courses:
-                        # A new-section watch on a course USC hasn't posted
-                        # yet is expected, not an error. (When watched
-                        # sections vanish with their course it still is one,
-                        # below.)
-                        absent.append((term_code, course_code))
-                        continue
-                    reload_suspected = True
+                run.api_calls += 1
+                sections = self._fetch(key, quick=failed_at is None)
+            except USCCourseNotFound:
+                failures_in_a_row = 0
+                run.answered += 1
+                self._failing.pop(key, None)
+                if key in seat_courses:
+                    self._process_missing_course(
+                        key, missing, run,
+                        also_watched_for_new=key in new_section_courses,
+                    )
                 else:
-                    consecutive_failures += 1
-                api_errors += 1
-                had_errors = True
-                self._error_backoff = min(self._error_backoff + 1, 5)
-                logger.warning(
-                    "Fetch failed for %s term %s: %s", course_code, term_code, exc
-                )
-                self.storage.log_event(
-                    "error",
-                    "poll",
-                    f"USC API error for {course_code} (term {term_code}): {exc}",
-                )
-                if isinstance(exc, USCRateLimited) or (
-                    consecutive_failures >= CONSECUTIVE_FAILURES_TO_STOP
-                ):
-                    # Stop here; the next poll (after any cooldown) resumes
-                    # with this course.
-                    self._resume_from = (term_code, course_code)
-                    if not isinstance(exc, USCRateLimited):
+                    # A new-section watch on a course USC hasn't posted yet
+                    # is expected.
+                    run.absent.append(key)
+                continue
+            except USCRateLimited as exc:
+                self._note_failed(key, exc, run)
+                self._stop_pass(key, run)
+                break
+            except USCAPIError as exc:
+                failures_in_a_row += 1
+                final = failed_at is not None or isinstance(exc, USCClientError)
+                if final:
+                    self._note_failed(key, exc, run)
+                if failures_in_a_row >= CONSECUTIVE_FAILURES_TO_STOP:
+                    if not final:
+                        self._note_failed(key, exc, run)
+                    self._stop_pass(key, run)
+                    if self._error_backoff == 0:
                         self.storage.log_event(
                             "warning",
                             "poll",
-                            f"Stopped this check after {consecutive_failures} "
+                            f"Stopped this check after {failures_in_a_row} "
                             "failed USC requests in a row.",
                         )
                     break
+                if not final:
+                    queue.append((key, time.monotonic()))
                 continue
-            consecutive_failures = 0
-
-            by_id = {section.section_id: section for section in sections}
-            tracked_sections = self.storage.sections_for_course(
-                term_code, course_code
-            )
-            # One watcher query and one state write per course, not several
-            # per section: on a small VM the per-call database cost dominates.
-            watchers_by_ref = (
-                self.storage.watchers_for_course(term_code, course_code)
-                if tracked_sections else {}
-            )
-            states: list[dict] = []
-            try:
-                for tracked in tracked_sections:
-                    section = by_id.get(tracked.section_id)
-                    if section is None:
-                        self._report_missing(tracked)
-                        continue
-                    self._missing_reported.discard(tracked.id)
-                    notifications += self._process_section(
-                        tracked, section,
-                        watchers=watchers_by_ref.get(tracked.id, []),
-                        states=states,
-                    )
-            finally:
-                self.storage.update_tracked_states(states)
-
-            if (term_code, course_code) in new_section_courses:
-                since = absences.get((term_code, course_code))
+            failures_in_a_row = 0
+            run.answered += 1
+            self._failing.pop(key, None)
+            self._missing_recheck_at.pop(key, None)
+            self._process_course(key, sections, missing, run)
+            if key in new_section_courses:
+                since = absences.get(key)
                 if since is not None:
-                    self._settle_absence(term_code, course_code, since)
-                notifications += self._process_new_sections(
-                    term_code, course_code, sections
-                )
+                    self._settle_absence(*key, since)
+                run.notifications += self._process_new_sections(*key, sections)
 
-        for term_code, course_code in absent:
+        for term_code, course_code in run.absent:
             self._note_absent_course(
-                term_code, course_code, reload_suspected=reload_suspected
+                term_code, course_code, reload_suspected=run.reload_suspected
             )
 
-        # Drop IDs for sections that were unwatched so the set cannot grow forever.
-        if self._missing_reported:
-            active_ids = self.storage.tracked_section_ids()
-            self._missing_reported &= active_ids
+        # Forget sections and courses nobody watches any more.
+        if self._missing_checks:
+            live = self.storage.tracked_section_ids()
+            for ref in self._missing_checks.keys() - live:
+                del self._missing_checks[ref]
+        watched = seat_courses | new_section_courses
+        for table in (self._failing, self._missing_recheck_at):
+            for key in table.keys() - watched:
+                del table[key]
 
-        if not had_errors:
+        # Slow down only when USC itself looks down. One slow or vanished
+        # course must not delay the alerts for all the others.
+        if run.stopped or (run.api_errors and not run.answered):
+            self._error_backoff = min(self._error_backoff + 1, MAX_BACKOFF_STEPS)
+        else:
             self._error_backoff = 0
 
         elapsed_ms = int((time.monotonic() - started) * 1000)
@@ -232,22 +275,266 @@ class Poller:
         self.last_poll_ms = elapsed_ms
         self.storage.record_stat(
             polls=1,
-            api_calls=api_calls,
-            api_errors=api_errors,
-            notifications=notifications,
+            api_calls=run.api_calls,
+            api_errors=run.api_errors,
+            notifications=run.notifications,
             latency_ms=elapsed_ms,
         )
 
-    def _report_missing(self, tracked: TrackedSection) -> None:
-        if tracked.id in self._missing_reported:
-            return
-        self._missing_reported.add(tracked.id)
-        message = (
-            f"Section {tracked.section_id} of {tracked.course_code} "
-            f"(term {tracked.term_code}) is no longer listed by USC."
+    def _courses_due(
+        self, seat_courses: set[CourseKey], new_section_courses: set[CourseKey]
+    ) -> list[CourseKey]:
+        """Courses to check now, starting where an interrupted poll stopped."""
+        now = time.monotonic()
+        courses = sorted(
+            key for key in seat_courses | new_section_courses
+            if key in new_section_courses
+            or now >= self._missing_recheck_at.get(key, 0.0)
         )
-        logger.warning(message)
-        self.storage.log_event("warning", "poll", message)
+        if self._resume_from is not None:
+            start = next(
+                (i for i, key in enumerate(courses) if key >= self._resume_from),
+                0,
+            )
+            courses = courses[start:] + courses[:start]
+            self._resume_from = None
+        return courses
+
+    def _fetch(self, key: CourseKey, *, quick: bool) -> list[SectionInfo]:
+        """One request to USC; the poll decides when to try again."""
+        if isinstance(self.usc_client, USCClient):
+            return self.usc_client.get_sections(
+                *key, attempts=1, timeout=QUICK_TIMEOUT if quick else None
+            )
+        return self.usc_client.get_sections(*key)
+
+    def _stop_pass(self, key: CourseKey, run: _Pass) -> None:
+        """Stop here; the next poll (after any cooldown) resumes at ``key``."""
+        run.stopped = True
+        self._resume_from = key
+
+    def _note_failed(
+        self, key: CourseKey, exc: USCAPIError, run: _Pass
+    ) -> None:
+        """This poll got no answer for a course. Log it if it keeps happening,
+        or at once if USC answered nothing at all."""
+        run.api_errors += 1
+        term_code, course_code = key
+        logger.warning(
+            "Fetch failed for %s term %s: %s", course_code, term_code, exc
+        )
+        state = self._failing.setdefault(key, _Failing())
+        state.checks += 1
+        now = time.monotonic()
+        if state.logged_at is None:
+            if state.checks < FAILURES_TO_LOG and run.answered:
+                return
+        elif now - state.logged_at < FAILURE_LOG_SECONDS:
+            return
+        state.logged_at = now
+        repeated = (
+            f" ({state.checks} checks in a row)" if state.checks > 1 else ""
+        )
+        self.storage.log_event(
+            "error",
+            "poll",
+            f"USC API error for {course_code} (term {term_code}){repeated}: "
+            f"{exc}",
+        )
+
+    def _process_course(
+        self,
+        key: CourseKey,
+        sections: list[SectionInfo],
+        missing: dict[int, MissingSection],
+        run: _Pass,
+    ) -> None:
+        """Compare every watched section of one course with a fresh listing."""
+        tracked_sections = self.storage.sections_for_course(*key)
+        if not tracked_sections:
+            return
+        by_id = {section.section_id: section for section in sections}
+        # One watcher query and one state write per course, not several per
+        # section: on a small VM the per-call database cost dominates.
+        watchers_by_ref = self.storage.watchers_for_course(*key)
+        states: list[dict] = []
+        unlisted: list[TrackedSection] = []
+        returned: list[int] = []
+        try:
+            for tracked in tracked_sections:
+                section = by_id.get(tracked.section_id)
+                if section is None:
+                    unlisted.append(tracked)
+                    continue
+                if tracked.id in missing:
+                    returned.append(tracked.id)
+                run.notifications += self._process_section(
+                    tracked, section,
+                    watchers=watchers_by_ref.get(tracked.id, []),
+                    states=states,
+                )
+        finally:
+            self.storage.update_tracked_states(states)
+        if returned:
+            self._sections_returned(key, returned, missing)
+        if unlisted:
+            run.notifications += self._process_missing(
+                key, unlisted, missing, watchers_by_ref, course_gone=False
+            )
+
+    # ------------------------------------------------- no longer listed
+
+    def _process_missing_course(
+        self,
+        key: CourseKey,
+        missing: dict[int, MissingSection],
+        run: _Pass,
+        *,
+        also_watched_for_new: bool,
+    ) -> None:
+        """USC has no listing at all for a course with watched sections."""
+        tracked = self.storage.sections_for_course(*key)
+        run.notifications += self._process_missing(
+            key, tracked, missing, self.storage.watchers_for_course(*key),
+            course_gone=True,
+        )
+        if not all(self._missing_confirmed(t.id, missing) for t in tracked):
+            run.reload_suspected = True
+        elif not also_watched_for_new:
+            self._missing_recheck_at[key] = (
+                time.monotonic() + MISSING_RECHECK_SECONDS
+            )
+
+    def _missing_confirmed(
+        self, section_ref: int, missing: dict[int, MissingSection]
+    ) -> bool:
+        row = missing.get(section_ref)
+        if row is None:
+            return False
+        if row.alerted_at:
+            return True
+        return (
+            self._missing_checks.get(section_ref, 0) >= MISSING_CHECKS_TO_CONFIRM
+            and _age_seconds(row.missing_since) >= MISSING_CONFIRM_SECONDS
+        )
+
+    def _process_missing(
+        self,
+        key: CourseKey,
+        tracked_sections: list[TrackedSection],
+        missing: dict[int, MissingSection],
+        watchers_by_ref: dict[int, list[Watcher]],
+        *,
+        course_gone: bool,
+    ) -> int:
+        """Track watched sections USC no longer lists; tell their watchers
+        once it is clearly not a reload. Returns sends."""
+        term_code, course_code = key
+        for tracked in tracked_sections:
+            self._missing_checks[tracked.id] = (
+                self._missing_checks.get(tracked.id, 0) + 1
+            )
+        fresh = [t for t in tracked_sections if t.id not in missing]
+        if fresh:
+            self.storage.note_sections_missing([t.id for t in fresh])
+            what = (
+                f"{course_code} (term {term_code}) is" if course_gone
+                else f"{course_code} section(s) "
+                f"{', '.join(t.section_id for t in fresh)} "
+                f"(term {term_code}) are"
+            )
+            message = f"{what} no longer listed by USC."
+            logger.warning(message)
+            self.storage.log_event("warning", "poll", message)
+        due = [
+            t for t in tracked_sections
+            if self._missing_confirmed(t.id, missing)
+            and not missing[t.id].alerted_at
+        ]
+        if not due:
+            return 0
+        try:
+            return self._alert_missing(key, due, missing, watchers_by_ref)
+        except Exception:
+            logger.exception(
+                "No-longer-listed alert failed for %s term %s",
+                course_code, term_code,
+            )
+            return 0
+
+    def _alert_missing(
+        self,
+        key: CourseKey,
+        due: list[TrackedSection],
+        missing: dict[int, MissingSection],
+        watchers_by_ref: dict[int, list[Watcher]],
+    ) -> int:
+        """One message per person per course, however many sections."""
+        term_code, course_code = key
+        by_user: dict[int, list[tuple[Watcher, TrackedSection]]] = {}
+        for tracked in due:
+            for watcher in watchers_by_ref.get(tracked.id, []):
+                if (
+                    watcher.paused or watcher.user_disabled
+                    or watcher.watch_id in self._missing_told
+                ):
+                    continue
+                by_user.setdefault(watcher.user_id, []).append((watcher, tracked))
+        delivery = self._delivery_factory()
+        sent = 0
+        undelivered = False
+        for rows in by_user.values():
+            watcher = rows[0][0]
+            if not delivery.watcher_has_channel(watcher):
+                continue
+            ids = [tracked.section_id for _, tracked in rows]
+            result = delivery.notify_no_longer_listed(
+                watcher, course_code, ids, term_code
+            )
+            if result.success:
+                sent += 1
+                self._missing_told.update(w.watch_id for w, _ in rows)
+                self.storage.log_event(
+                    "info",
+                    "alert",
+                    f"No-longer-listed alert sent for {course_code} "
+                    f"{', '.join(ids)}.",
+                    user_id=watcher.user_id,
+                    username=watcher.username,
+                )
+            else:
+                undelivered = True
+                logger.warning(
+                    "No-longer-listed alert not delivered: %s", result.message
+                )
+        oldest = max(_age_seconds(missing[t.id].missing_since) for t in due)
+        if undelivered and oldest < MISSING_ALERT_TTL_SECONDS:
+            return sent  # the next check retries whoever was missed
+        # Also re-arms the seat alarm: whatever was sent before the section
+        # vanished is history if it comes back open.
+        self.storage.mark_missing_alerted([t.id for t in due])
+        for tracked in due:
+            self._missing_told.difference_update(
+                w.watch_id for w in watchers_by_ref.get(tracked.id, [])
+            )
+        return sent
+
+    def _sections_returned(
+        self,
+        key: CourseKey,
+        section_refs: Iterable[int],
+        missing: dict[int, MissingSection],
+    ) -> None:
+        refs = list(section_refs)
+        self.storage.clear_sections_missing(refs)
+        for ref in refs:
+            self._missing_checks.pop(ref, None)
+        if any(missing[ref].alerted_at for ref in refs):
+            term_code, course_code = key
+            self.storage.log_event(
+                "info", "poll",
+                f"{course_code} (term {term_code}) is listed by USC again.",
+            )
 
     def _open_alert_due(self, watchers: list[Watcher]) -> bool:
         """True if any watcher would get a seat-open / reminder alert."""
@@ -318,7 +605,9 @@ class Poller:
         listing = self._recheck_cache.get(key)
         if listing is None:
             try:
-                listing = self.usc_client.get_sections(*key)
+                # Short on purpose: a stalled re-check would hold back an alert
+                # the first read already justifies.
+                listing = self._fetch(key, quick=True)
             except USCAPIError as exc:
                 listing = exc
             self._recheck_cache[key] = listing
@@ -505,19 +794,23 @@ class Poller:
         if watchers is None:
             watchers = self.storage.watchers_for_section(tracked.id)
         delivery = self._delivery_factory()
-        sent = 0
+        due: list[tuple[Watcher, str]] = []
         for watcher in watchers:
             if watcher.paused or watcher.user_disabled:
                 continue
             kind = plan_notification(
                 watcher.last_notified_open, watcher.reminder_interval_seconds
             )
-            if kind is None:
+            if kind is None or not delivery.watcher_has_channel(watcher):
                 continue
-            if not delivery.watcher_has_channel(watcher):
-                continue
+            due.append((watcher, kind))
+        # Priority watches first; otherwise the order people started watching.
+        due.sort(key=lambda row: not row[0].priority)
+
+        def send(row: tuple[Watcher, str]) -> NotifyResult:
+            watcher, kind = row
             try:
-                result = delivery.notify_seat_open(
+                return delivery.notify_seat_open(
                     watcher,
                     section,
                     tracked.term_code,
@@ -527,15 +820,10 @@ class Poller:
                 logger.exception(
                     "Seat-open notify crashed for watch %s", watcher.watch_id
                 )
-                self.storage.log_event(
-                    "error",
-                    "alert",
-                    f"Failed to send alert for {section.course_code} "
-                    f"{section.section_id}: {exc}",
-                    user_id=watcher.user_id,
-                    username=watcher.username,
-                )
-                continue
+                return NotifyResult(False, str(exc))
+
+        sent = 0
+        for (watcher, kind), result in self._send_side_by_side(send, due):
             if result.success:
                 sent += 1
                 self.storage.mark_watch_notified(watcher.watch_id)
@@ -544,7 +832,8 @@ class Poller:
                     "alert",
                     f"{'Reminder' if kind == 'reminder' else 'Seat-open alert'} "
                     f"sent for {section.course_code} {section.section_id} "
-                    f"({section.seats_available} seat(s) free).",
+                    f"({section.seats_available} seat(s) free)."
+                    + (f" But {result.problem}" if result.problem else ""),
                     user_id=watcher.user_id,
                     username=watcher.username,
                 )
@@ -558,6 +847,19 @@ class Poller:
                     username=watcher.username,
                 )
         return sent
+
+    @staticmethod
+    def _send_side_by_side(send, due):
+        """Yield (row, result) in order. An email takes a second or two, so
+        several people waiting on one seat shouldn't queue behind each other."""
+        if len(due) < 2:
+            for row in due:
+                yield row, send(row)
+            return
+        with ThreadPoolExecutor(
+            max_workers=min(ALERT_WORKERS, len(due)), thread_name_prefix="alert"
+        ) as pool:
+            yield from zip(due, pool.map(send, due))
 
     def _deliver_pending_cancel_alerts(
         self,
@@ -827,18 +1129,26 @@ class Poller:
                 )
         return sent
 
-    def _poll_interval(self) -> float:
+    def _poll_interval(self, elapsed: float = 0.0) -> float:
+        """Seconds to wait now, ``elapsed`` seconds after the last poll began.
+
+        The setting is the time between the starts of two checks, so a slow
+        poll doesn't push the next one back.
+        """
         raw = self.storage.get_setting("poll_interval_seconds", "30") or "30"
         try:
             interval = max(MIN_POLL_INTERVAL, int(raw))
         except ValueError:
             interval = 30
         jitter = random.uniform(-2.0, 2.0)
-        backoff = self._error_backoff * 5
+        # A single bad poll changes nothing; an outage slows us step by step.
+        backoff = max(0, self._error_backoff - 1) * BACKOFF_STEP_SECONDS
         cooldown = getattr(self.usc_client, "cooldown_remaining", None)
         wait = cooldown() if cooldown is not None else 0.0
         return max(
-            MIN_POLL_INTERVAL, interval + jitter + backoff, wait + abs(jitter) + 2
+            MIN_PAUSE_SECONDS,
+            max(MIN_POLL_INTERVAL, interval + jitter + backoff) - elapsed,
+            wait + abs(jitter) + 2 if wait > 0 else 0.0,
         )
 
     def _maybe_purge(self) -> None:
@@ -852,16 +1162,22 @@ class Poller:
                 logger.info("Purged %d old event/stat rows", removed)
         except Exception:
             logger.exception("Purge failed")
+        release_free_memory()
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
+            started = time.monotonic()
             try:
                 if not self.paused:
                     self.poll_once()
                 self._maybe_purge()
             except Exception:
                 logger.exception("Unexpected poller error")
-                self._error_backoff = min(self._error_backoff + 1, 5)
+                self._error_backoff = min(
+                    self._error_backoff + 1, MAX_BACKOFF_STEPS
+                )
 
-            if self._stop_event.wait(self._poll_interval()):
+            if self._stop_event.wait(
+                self._poll_interval(time.monotonic() - started)
+            ):
                 break

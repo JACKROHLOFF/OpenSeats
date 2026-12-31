@@ -325,7 +325,7 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(window["course_check_gaps"]["n"], 1)
         self.assertIsNotNone(window["stalest_course_s"])
         self.assertNotIn("ECON-203", json.dumps(doc))
-        self.assertEqual(doc["format"], "coursepilot-audit-2")
+        self.assertEqual(doc["format"], "coursepilot-audit-3")
 
     def test_concurrency_and_slow_storage(self):
         self.client.get("/").close()
@@ -375,6 +375,120 @@ class AuditTest(unittest.TestCase):
         self.storage.set_setting("audit_until", past)
         self.assertIsNone(audit_log.install(self.app))
         self.assertIsNone(audit_log.current())
+
+    def restart(self):
+        """A fresh process: hooks can only go into an app that hasn't served."""
+        audit_log.uninstall()
+        self.app = create_app(storage=self.storage, usc_client=self.usc,
+                              start_poller=False)
+        return audit_log.install(self.app)
+
+    def test_new_release_starts_a_new_week_and_keeps_the_last_one(self):
+        self.client.get("/").close()
+        self.export()
+        past = datetime.now(timezone.utc) - timedelta(days=30)
+        self.storage.set_setting("audit_started_at", past.isoformat())
+        self.storage.set_setting("audit_until", (past + timedelta(days=7)).isoformat())
+        self.storage.set_setting("audit_run", "")  # as left by 1.12
+        folder = Path(self.tmp.name) / "audit"
+        old = (folder / "audit.jsonl").read_text()
+
+        audit = self.restart()
+        self.assertTrue(audit.active)
+        left = audit.until - datetime.now(timezone.utc)
+        self.assertGreater(left, timedelta(days=6, hours=23))
+        self.assertEqual((folder / "audit-previous.jsonl").read_text(), old)
+        self.assertEqual(len((folder / "audit.jsonl").read_text().splitlines()), 1)
+
+        # A restart during the week carries on with the same run.
+        self.assertEqual(self.restart().until, audit.until)
+
+    def test_start_button_begins_a_new_run_after_a_restart(self):
+        with patch("usc_alarm.updater.schedule_process_exit") as restart:
+            self.post("/root/audit/start", {})  # one is running: refused
+            restart.assert_not_called()
+            self.post("/root/audit/stop", {})
+            self.assertIn("Start a new one",
+                          self.client.get("/root").get_data(as_text=True))
+            self.post("/root/audit/start", {})
+            restart.assert_called_once()
+        self.assertTrue(self.restart().active)
+
+    def test_start_is_root_only(self):
+        student = self.storage.create_user("audit-student", "password123")
+        other = self.app.test_client()
+        other.get("/login").close()
+        with other.session_transaction() as sess:
+            sess["user_id"] = student.id
+            token = sess["csrf_token"]
+        self.assertEqual(
+            other.post("/root/audit/start", data={"csrf_token": token}).status_code, 403
+        )
+
+    def test_seat_changes_alert_lag_and_cache_headers(self):
+        from usc_alarm.notify import AlertDelivery, NotifyResult, Notifier
+        from usc_alarm.usc_api import USCClient
+
+        self.storage.update_user_notify_settings(
+            self.root.id, ntfy_topic="secret-topic-123", alert_email="",
+            reminder_interval_seconds=900,
+        )
+        self.storage.add_watch(self.root.id, TERM, "ECON-203", "26028")
+        client = USCClient()
+        client.min_request_gap = 0
+        poller = Poller(self.storage, client,
+                        delivery_factory=lambda: AlertDelivery(self.storage))
+
+        def listing(registered):
+            return {"fullCourseName": "Econ", "sections": [
+                {"sisSectionId": "26028", "registeredSeats": registered, "totalSeats": 30}]}
+
+        def transport(adapter, prepared, **kwargs):
+            response = requests.Response()
+            response.status_code = 200
+            response._content = json.dumps(listing(self.registered)).encode()
+            response.headers.update({"CF-Cache-Status": "DYNAMIC", "Age": "7", "ETag": "x"})
+            response.url = prepared.url
+            return response
+
+        with patch.object(audit_log, "_transport", transport), \
+                patch.object(Notifier, "_publish", lambda *a, **k: NotifyResult(True, "ok")):
+            for self.registered in (30, 30, 29, 28):
+                poller.poll_once()
+        doc = self.export()
+        window = self.windows(doc)[-1]
+        self.assertEqual(window["seat_changes"]["changed"], 2)
+        self.assertEqual(sum(window["seat_changes"]["by_minute"]), 2)
+        self.assertEqual(window["seat_changes"]["gap"]["n"], 1)
+        self.assertEqual(window["alert_lag"]["n"], 1)
+        self.assertEqual(window["poll_shape"], {"all": 4})
+        self.assertEqual(window["usc_cache"]["status"]["cf:DYNAMIC"], 5)  # 4 + re-check
+        self.assertEqual(window["usc_cache"]["age_s"]["ms_max"], 7)
+        for value in PRIVATE:
+            self.assertNotIn(value, json.dumps(doc))
+
+    def test_connections_are_told_apart(self):
+        """The audit must watch the pool requests really uses. (It once
+        looked up a different one, and called every connection reused.)"""
+        opened = iter([1, 0, 0])
+
+        def transport(adapter, prepared, **kwargs):
+            pool = adapter.get_connection_with_tls_context(
+                prepared, kwargs.get("verify", True),
+                proxies=kwargs.get("proxies"), cert=kwargs.get("cert"))
+            pool.num_connections += next(opened)
+            response = requests.Response()
+            response.status_code = 200
+            response._content = b"{}"
+            response.url = prepared.url
+            return response
+
+        with patch.object(audit_log, "_transport", transport):
+            with requests.Session() as http:
+                for _ in range(3):
+                    http.get("https://classes.usc.edu/")
+        conn = self.windows(self.export())[-1]["http_out"]["classes.usc.edu/"]["conn"]
+        self.assertEqual(conn, {"new": {"200": 1}, "reused": {"200": 2}})
 
     def test_uninstall_restores_everything(self):
         from usc_alarm.storage import Storage as S

@@ -35,6 +35,10 @@ DEFAULT_CACHE_DAYS = 14
 MIN_REQUEST_GAP_SECONDS = 1.0
 MAX_REQUEST_GAP_SECONDS = 3.0
 REQUEST_TIMEOUT_SECONDS = 12
+# Remember "no such professor" for a day. Without this, pages asked again on
+# every view and waited up to 2.3 s for the same answer (Nov 2026 audit).
+NO_MATCH_CACHE_SECONDS = 24 * 3600
+NO_MATCH_CACHE_ENTRIES = 512
 
 _TEACHER_SEARCH_QUERY = """
 query TeacherSearchQuery($query: TeacherSearchQuery!) {
@@ -133,6 +137,7 @@ class RmpClient:
         self._school_id = school_id
         self._lock = threading.Lock()
         self._last_request_at = 0.0
+        self._no_match: dict[str, float] = {}
 
     def lookup_professor(
         self,
@@ -153,15 +158,29 @@ class RmpClient:
             cached = self._read_cache(cache_key)
             if cached is not None:
                 return cached
+            missed_at = self._no_match.get(cache_key)
+            if (
+                missed_at is not None
+                and time.monotonic() - missed_at < NO_MATCH_CACHE_SECONDS
+            ):
+                raise self._no_match_error(cleaned)
 
         payload = self._fetch_teachers(cleaned)
         rating = self._pick_best_match(cleaned, payload, cached=False)
         if rating is None:
-            raise RmpLookupError(
-                f"No Rate My Professors profile matched “{cleaned}” at USC."
-            )
+            if len(self._no_match) >= NO_MATCH_CACHE_ENTRIES:
+                self._no_match.clear()
+            self._no_match[cache_key] = time.monotonic()
+            raise self._no_match_error(cleaned)
+        self._no_match.pop(cache_key, None)
         self._write_cache(cache_key, cleaned, rating)
         return rating
+
+    @staticmethod
+    def _no_match_error(name: str) -> RmpLookupError:
+        return RmpLookupError(
+            f"No Rate My Professors profile matched “{name}” at USC."
+        )
 
     def cached_professor(self, professor_name: str) -> ProfessorRating | None:
         """Return a fresh cached rating without any network traffic."""

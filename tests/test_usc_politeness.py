@@ -307,9 +307,7 @@ class TestPollerTraffic(ClientBase):
         for code in codes:
             self.session.courses[code] = Response(502)
         self.poller.poll_once()
-        self.assertEqual(
-            len(self.session.requests), CONSECUTIVE_FAILURES_TO_STOP * MAX_RETRIES
-        )
+        self.assertEqual(len(self.session.requests), CONSECUTIVE_FAILURES_TO_STOP)
 
     def test_one_flaky_course_does_not_stop_the_poll(self):
         codes = ["AAA-100", "BBB-100", "CCC-100", "DDD-100"]

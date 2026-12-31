@@ -11,6 +11,7 @@ Status: Active. Self-hosted.
 - Search a class, pick the sections you want, and get a phone or email alert when a seat opens.
 - Get told when USC adds a new section to a class, even one with nothing posted yet.
 - Get told when a section stops needing D-clearance (department permission to enroll).
+- Get told when USC drops a class or section you're watching from the schedule.
 - Optionally, upload a STARS degree report to see which requirements are left and plan the remaining terms.
 - Run it for a group: accounts, invitations, approvals and limits are built in.
 
@@ -28,6 +29,7 @@ Python, Flask and SQLite. Pages are rendered on the server with one stylesheet a
 | `usc_alarm/web.py` | Pages, accounts, and the API used by a browser extension |
 
 - **One request per class.** People watching the same class share a check, and requests to USC are spaced out.
+- **One slow class never holds up the rest.** A request that stalls is retried after the others. Checks slow down only when USC itself stops answering.
 - **One process.** The website and the background loop run together, so there is no queue or separate worker to manage.
 - **The planner says what it can't verify** and leaves a placeholder instead of guessing.
 

@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import copy
 from datetime import datetime, timezone
@@ -32,6 +33,7 @@ from flask import (
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from usc_alarm.memory import release_free_memory
 from usc_alarm.notify import AlertDelivery
 from usc_alarm.poller import Poller
 from usc_alarm.storage import (
@@ -218,6 +220,20 @@ COMPRESSIBLE_MIMETYPES = frozenset({
 })
 
 
+def _warm_up(app: Flask) -> None:
+    """Compile the everyday pages now, not on someone's first visit.
+
+    The first dashboard or sign-in page after a restart took up to 0.3 s, all
+    of it compiling templates (Nov 2026 audit).
+    """
+    for name in ("login.html", "dashboard.html", "lookup.html", "settings.html"):
+        try:
+            app.jinja_env.get_template(name)
+        except Exception:  # a broken page reports itself when it is opened
+            logging.getLogger(__name__).debug("Warm-up skipped %s", name)
+    release_free_memory()
+
+
 def create_app(
     storage: Storage | None = None,
     poller: Poller | None = None,
@@ -250,6 +266,9 @@ def create_app(
         app.config["SESSION_COOKIE_SECURE"] = True
         # One trusted hop (Nginx on the same host).
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    # Compressed once per process: the file cannot change while we run.
+    compressed_static: dict[str, bytes] = {}
 
     login_limiter = LoginRateLimiter()
     catalogue_import_lock = catalogue_imports.catalogue_import_lock
@@ -634,7 +653,16 @@ def create_app(
         body = response.get_data()
         if len(body) < 1024:
             return response
-        response.set_data(gzip.compress(body, compresslevel=6, mtime=0))
+        static_name = (
+            (request.view_args or {}).get("filename")
+            if request.endpoint == "static" else None
+        )
+        packed = compressed_static.get(static_name) if static_name else None
+        if packed is None:
+            packed = gzip.compress(body, compresslevel=6, mtime=0)
+            if static_name:
+                compressed_static[static_name] = packed
+        response.set_data(packed)
         response.headers["Content-Encoding"] = "gzip"
         response.vary.add("Accept-Encoding")
         return response
@@ -932,7 +960,8 @@ def create_app(
         email_ready = bool(user.alert_email) and user.email_verified
         has_channel = bool(user.ntfy_topic) or (smtp_ok and email_ready)
         open_count = sum(
-            1 for w in watches if w.is_open and not w.is_cancelled
+            1 for w in watches
+            if w.is_open and not w.is_cancelled and not w.unlisted
         )
         watch_groups = _group_watches_by_course(watches)
         instructor_research = {
@@ -977,6 +1006,7 @@ def create_app(
                         "total_seats": w.total_seats,
                         "is_open": w.is_open,
                         "is_cancelled": w.is_cancelled,
+                        "unlisted": w.unlisted,
                         "has_d_clearance": w.has_d_clearance,
                         "paused": w.paused,
                         "priority": w.priority,
@@ -2220,7 +2250,9 @@ def create_app(
             user_disabled=False,
         )
         result = delivery.send_test(watcher)
-        if result.success:
+        if result.success and result.problem:
+            flash(f"Test sent, but {result.problem}", "error")
+        elif result.success:
             flash("Test notification sent. Check your phone or inbox.", "success")
         else:
             flash(f"Test failed: {result.message}", "error")
@@ -4375,11 +4407,18 @@ def create_app(
 
     @app.route("/healthz")
     def healthz():
+        last = app.poller.last_poll_at
         return jsonify(
             {
                 "ok": True,
                 "poller_running": app.poller.running,
                 "poller_paused": app.poller.paused,
+                # A thread can be alive and stuck; this says it is working.
+                "seconds_since_check": (
+                    None if last is None else round(
+                        (datetime.now(timezone.utc) - last).total_seconds()
+                    )
+                ),
                 "maintenance": app.storage.get_setting(
                     "maintenance_mode", "0"
                 ) == "1",
@@ -4391,5 +4430,9 @@ def create_app(
     audit_log.register_routes(app, root_admin_required)
     if start_poller and os.environ.get("COURSEPILOT_AUDIT", "1") != "0":
         audit_log.install(app)
+    if start_poller:
+        threading.Thread(
+            target=_warm_up, args=(app,), name="warm-up", daemon=True
+        ).start()
 
     return app

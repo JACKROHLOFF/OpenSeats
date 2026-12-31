@@ -6,7 +6,7 @@ import logging
 import smtplib
 from dataclasses import dataclass
 from email.message import EmailMessage
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, Sequence
 
 import requests
 
@@ -19,13 +19,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 NTFY_BASE_URL = "https://ntfy.sh"
-DEFAULT_TIMEOUT = 15
+DEFAULT_TIMEOUT = (5, 10)  # connect, read (seconds)
+# Tapping a seat alert on the phone opens registration.
+REGISTRATION_URL = "https://webreg.usc.edu"
 
 
 @dataclass
 class NotifyResult:
     success: bool
     message: str
+    # Set when the alert went out but one of the person's channels failed.
+    problem: str = ""
 
 
 def _section_details(section: SectionInfo) -> str:
@@ -135,6 +139,20 @@ def _new_sections_copy(
     return title, "\n".join(lines)
 
 
+def _no_longer_listed_copy(
+    course_code: str, section_ids: Sequence[str], term_code: int
+) -> tuple[str, str]:
+    one = len(section_ids) == 1
+    return (
+        f"{course_code}: no longer listed",
+        f"USC's schedule no longer lists {course_code} "
+        f"section{'' if one else 's'} {', '.join(section_ids)}.\n"
+        f"Term: {term_code}\n"
+        f"Your watch{' is' if one else 'es are'} still on. You'll get a seat "
+        f"alert if {'it comes' if one else 'they come'} back with one open.",
+    )
+
+
 def _ntfy_header_text(value: str) -> str:
     """Strip non-latin-1 chars so requests can encode the Title header.
 
@@ -150,7 +168,7 @@ class Notifier:
         self,
         topic: str,
         base_url: str = NTFY_BASE_URL,
-        timeout: int = DEFAULT_TIMEOUT,
+        timeout: float | tuple[float, float] = DEFAULT_TIMEOUT,
         session: requests.Session | None = None,
     ) -> None:
         self.topic = topic.strip()
@@ -169,6 +187,7 @@ class Notifier:
         *,
         priority: str = "default",
         tags: str | None = None,
+        click: str | None = None,
     ) -> NotifyResult:
         if not self.configured:
             return NotifyResult(False, "ntfy topic is not configured")
@@ -182,6 +201,8 @@ class Notifier:
         }
         if tags:
             headers["Tags"] = tags
+        if click:
+            headers["Click"] = click
 
         try:
             response = self.session.post(
@@ -222,9 +243,13 @@ class Notifier:
             ntfy_priority = "max"
             tags = "rotating_light,rotating_light,usc"
         else:
-            ntfy_priority = "high" if reminder else "default"
+            # The first alert matters most: never quieter than a reminder.
+            ntfy_priority = "high"
             tags = "usc"
-        return self._publish(title, message, priority=ntfy_priority, tags=tags)
+        return self._publish(
+            title, message, priority=ntfy_priority, tags=tags,
+            click=REGISTRATION_URL,
+        )
 
     def notify_cancelled(self, section: SectionInfo, term_code: int) -> NotifyResult:
         title = "USC section cancelled"
@@ -261,6 +286,14 @@ class Notifier:
     ) -> NotifyResult:
         title, message = _new_sections_copy(sections, term_code)
         return self._publish(title, message, priority="high", tags="new,usc")
+
+    def notify_no_longer_listed(
+        self, course_code: str, section_ids: Sequence[str], term_code: int
+    ) -> NotifyResult:
+        title, message = _no_longer_listed_copy(
+            course_code, section_ids, term_code
+        )
+        return self._publish(title, message, priority="default", tags="warning,usc")
 
     def send_test(self) -> NotifyResult:
         return self._publish(
@@ -354,6 +387,14 @@ class EmailNotifier:
         self, sections: list[SectionInfo], term_code: int
     ) -> NotifyResult:
         subject, body = _new_sections_copy(sections, term_code)
+        return self._send(subject, body)
+
+    def notify_no_longer_listed(
+        self, course_code: str, section_ids: Sequence[str], term_code: int
+    ) -> NotifyResult:
+        subject, body = _no_longer_listed_copy(
+            course_code, section_ids, term_code
+        )
         return self._send(subject, body)
 
     def send_test(self) -> NotifyResult:
@@ -454,6 +495,47 @@ class AlertDelivery:
             return True
         return self._email_ready(watcher) and self._smtp().configured
 
+    def _deliver(
+        self,
+        watcher: Watcher | CourseWatcher,
+        send: Callable[[Notifier | EmailNotifier], NotifyResult],
+        *,
+        done: str = "Alert sent",
+        failed: str = "delivery failed",
+        no_channel: str = "no notification channel configured",
+    ) -> NotifyResult:
+        """Send through each channel; one success counts as delivered.
+
+        The caller retries an alert that got through nowhere, but not one that
+        reached the phone and missed the inbox (or the reverse), so a channel
+        that fails while another succeeds gets its second try here.
+        """
+        channels: list[tuple[str, Notifier | EmailNotifier]] = []
+        if watcher.ntfy_topic:
+            channels.append(("ntfy", self._ntfy(watcher.ntfy_topic)))
+        if self._email_ready(watcher):
+            channels.append(
+                ("email", EmailNotifier(watcher.alert_email, self._smtp()))
+            )
+        if not channels:
+            return NotifyResult(False, no_channel)
+
+        errors: list[str] = []
+        retry: list[tuple[str, Notifier | EmailNotifier]] = []
+        for name, channel in channels:
+            result = send(channel)
+            if not result.success:
+                errors.append(f"{name}: {result.message}")
+                retry.append((name, channel))
+        if len(retry) == len(channels):
+            return NotifyResult(False, "; ".join(errors) or failed)
+        problems = []
+        for name, channel in retry:
+            result = send(channel)
+            if not result.success:
+                problems.append(f"{name} failed: {result.message}")
+        return NotifyResult(True, done, problem="; ".join(problems))
+
     def notify_seat_open(
         self,
         watcher: Watcher,
@@ -462,106 +544,31 @@ class AlertDelivery:
         *,
         reminder: bool = False,
     ) -> NotifyResult:
-        errors: list[str] = []
-        sent = False
-        priority = bool(watcher.priority)
-
-        if watcher.ntfy_topic:
-            result = self._ntfy(watcher.ntfy_topic).notify_seat_open(
-                section,
-                term_code,
-                reminder=reminder,
-                priority=priority,
-                custom_subject=watcher.custom_subject,
-                custom_body=watcher.custom_body,
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"ntfy: {result.message}")
-
-        if self._email_ready(watcher):
-            result = EmailNotifier(watcher.alert_email, self._smtp()).notify_seat_open(
-                section,
-                term_code,
-                reminder=reminder,
-                priority=priority,
-                custom_subject=watcher.custom_subject,
-                custom_body=watcher.custom_body,
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"email: {result.message}")
-
-        if sent:
-            return NotifyResult(True, "Alert sent")
-        if not watcher.ntfy_topic and not self._email_ready(watcher):
-            return NotifyResult(False, "no notification channel configured")
-        return NotifyResult(False, "; ".join(errors) or "delivery failed")
+        return self._deliver(watcher, lambda channel: channel.notify_seat_open(
+            section,
+            term_code,
+            reminder=reminder,
+            priority=bool(watcher.priority),
+            custom_subject=watcher.custom_subject,
+            custom_body=watcher.custom_body,
+        ))
 
     def notify_cancelled(
         self, watcher: Watcher, section: SectionInfo, term_code: int
     ) -> NotifyResult:
-        errors: list[str] = []
-        sent = False
-
-        if watcher.ntfy_topic:
-            result = self._ntfy(watcher.ntfy_topic).notify_cancelled(
-                section, term_code
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"ntfy: {result.message}")
-
-        if self._email_ready(watcher):
-            result = EmailNotifier(watcher.alert_email, self._smtp()).notify_cancelled(
-                section, term_code
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"email: {result.message}")
-
-        if sent:
-            return NotifyResult(True, "Alert sent")
-        if not watcher.ntfy_topic and not self._email_ready(watcher):
-            return NotifyResult(False, "no notification channel configured")
-        return NotifyResult(False, "; ".join(errors) or "delivery failed")
+        return self._deliver(
+            watcher, lambda channel: channel.notify_cancelled(section, term_code)
+        )
 
     def notify_d_clearance_removed(
         self, watcher: Watcher, section: SectionInfo, term_code: int
     ) -> NotifyResult:
-        errors: list[str] = []
-        sent = False
-        priority = bool(watcher.priority)
-
-        if watcher.ntfy_topic:
-            result = self._ntfy(watcher.ntfy_topic).notify_d_clearance_removed(
-                section, term_code, priority=priority
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"ntfy: {result.message}")
-
-        if self._email_ready(watcher):
-            result = EmailNotifier(
-                watcher.alert_email, self._smtp()
-            ).notify_d_clearance_removed(
-                section, term_code, priority=priority
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"email: {result.message}")
-
-        if sent:
-            return NotifyResult(True, "Alert sent")
-        if not watcher.ntfy_topic and not self._email_ready(watcher):
-            return NotifyResult(False, "no notification channel configured")
-        return NotifyResult(False, "; ".join(errors) or "delivery failed")
+        return self._deliver(
+            watcher,
+            lambda channel: channel.notify_d_clearance_removed(
+                section, term_code, priority=bool(watcher.priority)
+            ),
+        )
 
     def notify_new_sections(
         self,
@@ -569,56 +576,33 @@ class AlertDelivery:
         sections: list[SectionInfo],
         term_code: int,
     ) -> NotifyResult:
-        errors: list[str] = []
-        sent = False
+        return self._deliver(
+            watcher,
+            lambda channel: channel.notify_new_sections(sections, term_code),
+        )
 
-        if watcher.ntfy_topic:
-            result = self._ntfy(watcher.ntfy_topic).notify_new_sections(
-                sections, term_code
-            )
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"ntfy: {result.message}")
-
-        if self._email_ready(watcher):
-            result = EmailNotifier(
-                watcher.alert_email, self._smtp()
-            ).notify_new_sections(sections, term_code)
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"email: {result.message}")
-
-        if sent:
-            return NotifyResult(True, "Alert sent")
-        if not watcher.ntfy_topic and not self._email_ready(watcher):
-            return NotifyResult(False, "no notification channel configured")
-        return NotifyResult(False, "; ".join(errors) or "delivery failed")
+    def notify_no_longer_listed(
+        self,
+        watcher: Watcher,
+        course_code: str,
+        section_ids: Sequence[str],
+        term_code: int,
+    ) -> NotifyResult:
+        return self._deliver(
+            watcher,
+            lambda channel: channel.notify_no_longer_listed(
+                course_code, section_ids, term_code
+            ),
+        )
 
     def send_test(self, watcher: Watcher) -> NotifyResult:
-        errors: list[str] = []
-        sent = False
-
-        if watcher.ntfy_topic:
-            result = self._ntfy(watcher.ntfy_topic).send_test()
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"ntfy: {result.message}")
-
-        if self._email_ready(watcher):
-            result = EmailNotifier(watcher.alert_email, self._smtp()).send_test()
-            if result.success:
-                sent = True
-            else:
-                errors.append(f"email: {result.message}")
-
-        if sent:
-            return NotifyResult(True, "Test sent")
-        if not watcher.ntfy_topic and not self._email_ready(watcher):
-            return NotifyResult(False, "set an email address or ntfy topic first")
-        return NotifyResult(False, "; ".join(errors) or "test failed")
+        return self._deliver(
+            watcher,
+            lambda channel: channel.send_test(),
+            done="Test sent",
+            failed="test failed",
+            no_channel="set an email address or ntfy topic first",
+        )
 
     def send_smtp_test(self, to_email: str) -> NotifyResult:
         return EmailNotifier(to_email, self._smtp()).send_test()

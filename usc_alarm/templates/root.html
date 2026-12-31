@@ -987,6 +987,12 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="btn ghost small" type="submit">Stop early</button>
       </form>
+      {% else %}
+      <form class="inline" method="post" action="{{ url_for('audit_start') }}"
+            onsubmit="return confirm('Start a new 7-day audit? The site restarts for a few seconds. This audit moves aside, so download it first.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn ghost small" type="submit">Start a new one</button>
+      </form>
       {% endif %}
     </div>
   </section>
