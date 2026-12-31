@@ -4,6 +4,7 @@ fetches for page views or pre-alert re-checks."""
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -50,7 +51,7 @@ class Response:
         self.status_code = status
         self.payload = payload
         self.headers = headers or {}
-        self.content = content if payload is None else b"x"
+        self.content = content if payload is None else json.dumps(payload).encode()
 
     def raise_for_status(self):
         if self.status_code >= 400:

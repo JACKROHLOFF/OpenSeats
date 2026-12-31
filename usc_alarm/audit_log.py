@@ -1,7 +1,7 @@
 """Performance audit: measure the live server for a week, then stop.
 
 A run starts by itself when a release changes ``AUDIT_RUN``, or from the Root
-page. The run before it is kept as ``audit-previous.jsonl``.
+page. Earlier runs are kept next to it, named by the day they started.
 
 Temporary by design. ``install`` hooks into the app from the outside (Flask
 hooks, a WSGI wrapper, and wrappers around storage, outbound HTTP, SMTP, the
@@ -42,7 +42,7 @@ from urllib.parse import urlsplit
 AUDIT_DAYS = 7
 # Change this in a release that should be measured: the first start afterwards
 # begins a new week. Restarts within the week carry on with the same run.
-AUDIT_RUN = "1.13.0"
+AUDIT_RUN = "1.14.0"
 WINDOW_SECONDS = 10 * 60
 SAMPLE_SECONDS = 5 * 60
 MAX_FILE_BYTES = 40 * 1024 * 1024
@@ -226,7 +226,7 @@ class Audit:
         until = self.storage.get_setting("audit_until", "")
         run = self.storage.get_setting("audit_run", "")
         if not started or not until or run != AUDIT_RUN:
-            self._set_aside_last_run()
+            self._set_aside_last_run(started)
             start = _now()
             end = start + timedelta(days=AUDIT_DAYS)
             self.storage.set_setting("audit_run", AUDIT_RUN)
@@ -235,10 +235,16 @@ class Audit:
             return start, end
         return datetime.fromisoformat(started), datetime.fromisoformat(until)
 
-    def _set_aside_last_run(self) -> None:
+    def _set_aside_last_run(self, started: str | None) -> None:
         try:
-            if self.path.exists():
-                self.path.replace(self.dir / "audit-previous.jsonl")
+            if not self.path.exists():
+                return
+            if not started:  # the Start button clears it; the file remembers
+                written = datetime.fromtimestamp(
+                    self.path.stat().st_mtime, timezone.utc)
+                started = written.isoformat()
+            kept = self.dir / f"audit-{started[:19].replace(':', '')}.jsonl"
+            self.path.replace(kept)
         except OSError:
             logger.exception("Could not set the last audit aside")
 
@@ -1091,6 +1097,8 @@ def install(app: Any) -> Audit | None:
             audit.local.in_poll = False
             if audit.active:
                 facts = ["all"]
+                if getattr(self, "last_poll_quiet", False):
+                    facts.append("nothing_new")
                 if getattr(self, "_resume_from", None) is not None:
                     facts.append("stopped_early")
                 if getattr(self, "_failing", None):

@@ -397,7 +397,8 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(audit.active)
         left = audit.until - datetime.now(timezone.utc)
         self.assertGreater(left, timedelta(days=6, hours=23))
-        self.assertEqual((folder / "audit-previous.jsonl").read_text(), old)
+        kept = folder / f"audit-{past.isoformat()[:19].replace(':', '')}.jsonl"
+        self.assertEqual(kept.read_text(), old)
         self.assertEqual(len((folder / "audit.jsonl").read_text().splitlines()), 1)
 
         # A restart during the week carries on with the same run.

@@ -1236,6 +1236,7 @@ class TestPoller(StorageTestCase):
         self.poller.poll_once()
 
         self.client.sections = [make_section(d_clearance=False)]
+        self.poller._tried_at.clear()  # two minutes later: all paused
         self.poller.poll_once()
         self.assertEqual(FakeDelivery.sent, [])
         watch = self.storage.list_watches_for_user(self.alice.id)[0]

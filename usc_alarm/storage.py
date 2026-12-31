@@ -591,6 +591,17 @@ class Storage:
         # it blocks nothing; the WAL is still checkpointed as it grows.
         self._pool: list[sqlite3.Connection] = []
         self._pool_lock = threading.Lock()
+        # One connection of its own notices when anyone else commits (see
+        # ``data_version``) and writes the poller's own bookkeeping.
+        self._watch_pool: list[sqlite3.Connection] = []
+        self._watch_lock = threading.Lock()
+        self._watch_finalizer = weakref.finalize(
+            self, Storage._close_all, self._watch_pool, self._watch_lock
+        )
+        # section_ref → last time USC confirmed it, newer than the database.
+        self._checked: dict[int, str] = {}
+        self._checked_unsaved: set[int] = set()
+        self._checked_lock = threading.Lock()
         self._settings_lock = threading.Lock()
         self._settings_cache: dict[str, str] | None = None
         self._settings_read_at = 0.0
@@ -615,6 +626,7 @@ class Storage:
     def close(self) -> None:
         """Close idle connections (tests and tools; the app never needs to)."""
         self._pool_finalizer()
+        self._watch_finalizer()
 
     def _open_connection(self) -> sqlite3.Connection:
         # check_same_thread=False: a pooled connection may be used by another
@@ -656,6 +668,28 @@ class Storage:
                         conn = None
             if conn is not None:
                 conn.close()
+
+    @contextmanager
+    def _watch_connection(self) -> Iterator[sqlite3.Connection]:
+        with self._watch_lock:
+            if not self._watch_pool:
+                self._watch_pool.append(self._open_connection())
+            conn = self._watch_pool[0]
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def data_version(self) -> int:
+        """A number that changes whenever anything in the database does.
+
+        Covers every thread and other processes, but not writes made with
+        ``save_poll_progress``, and not updates that changed nothing.
+        """
+        with self._watch_connection() as conn:
+            return int(conn.execute("PRAGMA data_version").fetchone()[0])
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -2602,6 +2636,26 @@ class Storage:
             ).fetchall()
         return [(int(r["term_code"]), str(r["course_code"])) for r in rows]
 
+    def listened_courses(self) -> set[tuple[int, str]]:
+        """Courses where someone would hear about a change right now: at least
+        one watch that isn't paused, on an account that isn't disabled."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT t.term_code, t.course_code
+                FROM watches w
+                JOIN tracked_sections t ON t.id = w.section_ref
+                JOIN users u ON u.id = w.user_id
+                WHERE w.paused = 0 AND u.is_disabled = 0
+                UNION
+                SELECT cw.term_code, cw.course_code
+                FROM course_watches cw
+                JOIN users u ON u.id = cw.user_id
+                WHERE cw.paused = 0 AND u.is_disabled = 0
+                """
+            ).fetchall()
+        return {(int(r["term_code"]), str(r["course_code"])) for r in rows}
+
     def sections_for_course(
         self, term_code: int, course_code: str
     ) -> list[TrackedSection]:
@@ -2750,16 +2804,53 @@ class Storage:
         ]
         with self._connect() as conn:
             conn.executemany(self._TRACKED_STATE_UPDATE, params)
+        self.touch_checked(st["section_ref"] for st in states)
 
+    # Writes only what is different; an unchanged row costs no disk write. When
+    # it was last checked is kept in memory and saved now and then.
     _TRACKED_STATE_UPDATE = """
         UPDATE tracked_sections SET
-            course_name = COALESCE(?, course_name),
-            registered_seats = ?, total_seats = ?,
-            is_cancelled = ?, is_open = ?, has_d_clearance = ?,
-            last_checked = ?, instructors_json = ?,
-            schedule_text = ?
-        WHERE id = ?
+            course_name = COALESCE(?1, course_name),
+            registered_seats = ?2, total_seats = ?3,
+            is_cancelled = ?4, is_open = ?5, has_d_clearance = ?6,
+            last_checked = ?7, instructors_json = ?8,
+            schedule_text = ?9
+        WHERE id = ?10 AND (
+            last_checked IS NULL
+            OR course_name IS NOT COALESCE(?1, course_name)
+            OR registered_seats IS NOT ?2 OR total_seats IS NOT ?3
+            OR is_cancelled IS NOT ?4 OR is_open IS NOT ?5
+            OR has_d_clearance IS NOT ?6 OR instructors_json IS NOT ?8
+            OR schedule_text IS NOT ?9
+        )
     """
+
+    def touch_checked(self, section_refs: Iterable[int]) -> None:
+        """USC just confirmed these sections; pages show it at once."""
+        now = utc_now()
+        refs = list(section_refs)
+        with self._checked_lock:
+            self._checked.update((ref, now) for ref in refs)
+            self._checked_unsaved.update(refs)
+
+    def _last_checked(self, section_ref: int, saved: str | None) -> str | None:
+        seen = self._checked.get(section_ref)
+        return seen if seen and (saved is None or seen > saved) else saved
+
+    def save_poll_progress(self, stats: dict[str, int] | None) -> None:
+        """Save check times and counters without tripping ``data_version``."""
+        with self._checked_lock:
+            refs, self._checked_unsaved = self._checked_unsaved, set()
+        with self._watch_connection() as conn:
+            for ref in refs:
+                kept = conn.execute(
+                    "UPDATE tracked_sections SET last_checked = ? WHERE id = ?",
+                    (self._checked.get(ref), ref),
+                ).rowcount
+                if not kept:  # nobody watches it any more
+                    self._checked.pop(ref, None)
+            if stats:
+                conn.execute(self._STAT_UPSERT, self._stat_values(**stats))
 
     def watchers_for_section(self, section_ref: int) -> list[Watcher]:
         with self._connect() as conn:
@@ -3421,23 +3512,33 @@ class Storage:
         latency_ms: int = 0,
     ) -> None:
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO poll_stats
-                    (hour, polls, api_calls, api_errors, notifications,
-                     total_latency_ms)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(hour) DO UPDATE SET
-                    polls = polls + excluded.polls,
-                    api_calls = api_calls + excluded.api_calls,
-                    api_errors = api_errors + excluded.api_errors,
-                    notifications = notifications + excluded.notifications,
-                    total_latency_ms = total_latency_ms
-                        + excluded.total_latency_ms
-                """,
-                (hour_bucket(), polls, api_calls, api_errors, notifications,
-                 latency_ms),
-            )
+            conn.execute(self._STAT_UPSERT, self._stat_values(
+                polls=polls, api_calls=api_calls, api_errors=api_errors,
+                notifications=notifications, latency_ms=latency_ms,
+            ))
+
+    @staticmethod
+    def _stat_values(
+        *, polls: int = 0, api_calls: int = 0, api_errors: int = 0,
+        notifications: int = 0, latency_ms: int = 0,
+    ) -> tuple[Any, ...]:
+        return (
+            hour_bucket(), polls, api_calls, api_errors, notifications,
+            latency_ms,
+        )
+
+    _STAT_UPSERT = """
+        INSERT INTO poll_stats
+            (hour, polls, api_calls, api_errors, notifications,
+             total_latency_ms)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(hour) DO UPDATE SET
+            polls = polls + excluded.polls,
+            api_calls = api_calls + excluded.api_calls,
+            api_errors = api_errors + excluded.api_errors,
+            notifications = notifications + excluded.notifications,
+            total_latency_ms = total_latency_ms + excluded.total_latency_ms
+    """
 
     def stats_since(self, hours: int) -> dict[str, int]:
         cutoff = hour_bucket(datetime.now(timezone.utc) - timedelta(hours=hours))
@@ -4779,8 +4880,7 @@ class Storage:
             ),
         )
 
-    @staticmethod
-    def _row_to_tracked(row: sqlite3.Row) -> TrackedSection:
+    def _row_to_tracked(self, row: sqlite3.Row) -> TrackedSection:
         keys = row.keys()
         return TrackedSection(
             id=int(row["id"]),
@@ -4799,7 +4899,7 @@ class Storage:
                 if row["has_d_clearance"] is None
                 else bool(row["has_d_clearance"])
             ),
-            last_checked=row["last_checked"],
+            last_checked=self._last_checked(int(row["id"]), row["last_checked"]),
             instructors=(
                 _instructors_from_json(row["instructors_json"])
                 if "instructors_json" in keys
@@ -4812,8 +4912,7 @@ class Storage:
             ),
         )
 
-    @staticmethod
-    def _row_to_watch_view(row: sqlite3.Row) -> WatchView:
+    def _row_to_watch_view(self, row: sqlite3.Row) -> WatchView:
         keys = row.keys()
         return WatchView(
             id=int(row["id"]),
@@ -4843,7 +4942,9 @@ class Storage:
                 if row["has_d_clearance"] is None
                 else bool(row["has_d_clearance"])
             ),
-            last_checked=row["last_checked"],
+            last_checked=self._last_checked(
+                int(row["section_ref"]), row["last_checked"]
+            ),
             instructors=(
                 _instructors_from_json(row["instructors_json"])
                 if "instructors_json" in keys

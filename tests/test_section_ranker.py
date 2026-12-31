@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 from usc_alarm.planner.sections import (
     build_rmp_search_url,
@@ -47,7 +48,7 @@ def ids(rows):
 class StructuredMeetingParsingTest(unittest.TestCase):
     def test_get_sections_preserves_text_and_only_valid_structured_meetings(self):
         client = USCClient()
-        client.get_course = lambda term, code: {  # type: ignore[method-assign]
+        course = {
             "fullCourseName": "Introduction to Programming",
             "sections": [
                 {
@@ -84,6 +85,11 @@ class StructuredMeetingParsingTest(unittest.TestCase):
                 }
             ],
         }
+        reply = SimpleNamespace(
+            status_code=200, headers={}, content=b"x",
+            raise_for_status=lambda: None, json=lambda: course,
+        )
+        client.session = SimpleNamespace(get=lambda *a, **k: reply)
 
         parsed = client.get_sections(20263, "CSCI 103")[0]
 

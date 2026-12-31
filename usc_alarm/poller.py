@@ -73,6 +73,11 @@ MISSING_CONFIRM_SECONDS = 10 * 60
 MISSING_ALERT_TTL_SECONDS = 2 * 24 * 3600
 # How often to look for a whole course once it is confirmed gone.
 MISSING_RECHECK_SECONDS = 120
+# How often to check a course when every watch on it is paused.
+PAUSED_RECHECK_SECONDS = 120
+# When USC's reply and the database are both unchanged, a course needs no work.
+# It still gets the full treatment this often, in case something was missed.
+FULL_CHECK_SECONDS = 300
 # Alerts for one section go out side by side, this many at a time.
 ALERT_WORKERS = 4
 
@@ -92,12 +97,34 @@ class _Pass:
     # mid-reload, so no absence seen in this poll counts as evidence.
     reload_suspected: bool = False
     absent: list[CourseKey] = field(default_factory=list)
+    # Something was new enough to need the database.
+    worked: bool = False
 
 
 @dataclass
 class _Failing:
     checks: int = 0
     logged_at: float | None = None
+
+
+@dataclass
+class _Watched:
+    """What people are watching, loaded again only when the database changes."""
+
+    seat_courses: set[CourseKey]
+    new_section_courses: set[CourseKey]
+    listened: set[CourseKey]
+    absences: dict[CourseKey, str]
+    missing: dict[int, MissingSection]
+
+
+@dataclass
+class _Settled:
+    """A course fully handled, with nothing to do until something changes."""
+
+    sections: list[SectionInfo]
+    section_refs: list[int]
+    until: float
 
 
 def _age_seconds(stamp: str) -> float:
@@ -131,6 +158,17 @@ class Poller:
         # Courses confirmed gone → when to look for them again.
         self._missing_recheck_at: dict[CourseKey, float] = {}
         self._last_purge = 0.0
+        self._watched: _Watched | None = None
+        self._watched_version: int | None = None
+        self._settled: dict[CourseKey, _Settled] = {}
+        # Unposted courses already on record as such.
+        self._settled_absent: set[CourseKey] = set()
+        self._tried_at: dict[CourseKey, float] = {}
+        # Counters not saved yet; quiet polls are saved together.
+        self._stats: dict[str, int] = {}
+        self._stats_lock = threading.Lock()
+        self._saved_at = 0.0
+        self.last_poll_quiet = False
         # Where the last poll stopped early, so the next one starts there and
         # courses late in the list are not starved by repeated outages.
         self._resume_from: tuple[int, str] | None = None
@@ -170,16 +208,15 @@ class Poller:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+        self.save_progress()
         logger.info("Poller stopped")
 
     def poll_once(self) -> None:
         started = time.monotonic()
-        seat_courses = set(self.storage.tracked_courses())
-        new_section_courses = set(self.storage.course_watch_courses())
-        absences = (
-            self.storage.course_absences() if new_section_courses else {}
-        )
-        missing = self.storage.missing_sections()
+        watched = self._load_watched()
+        seat_courses = watched.seat_courses
+        new_section_courses = watched.new_section_courses
+        absences, missing = watched.absences, watched.missing
         run = _Pass()
         self._recheck_cache = {}
 
@@ -187,7 +224,7 @@ class Poller:
         # the line for a second, so a stalled request holds up nobody else.
         queue: deque[tuple[CourseKey, float | None]] = deque(
             (key, None)
-            for key in self._courses_due(seat_courses, new_section_courses)
+            for key in self._courses_due(watched)
         )
         failures_in_a_row = 0
         while queue:
@@ -196,6 +233,7 @@ class Poller:
                 pause = failed_at + RETRY_PAUSE_SECONDS - time.monotonic()
                 if pause > 0:
                     time.sleep(pause)
+            self._tried_at[key] = time.monotonic()
             try:
                 run.api_calls += 1
                 sections = self._fetch(key, quick=failed_at is None)
@@ -203,7 +241,9 @@ class Poller:
                 failures_in_a_row = 0
                 run.answered += 1
                 self._failing.pop(key, None)
+                self._settled.pop(key, None)
                 if key in seat_courses:
+                    run.worked = True
                     self._process_missing_course(
                         key, missing, run,
                         also_watched_for_new=key in new_section_courses,
@@ -241,14 +281,29 @@ class Poller:
             run.answered += 1
             self._failing.pop(key, None)
             self._missing_recheck_at.pop(key, None)
-            self._process_course(key, sections, missing, run)
+            settled = self._settled.get(key)
+            if (
+                settled is not None
+                and time.monotonic() < settled.until
+                and settled.sections == sections
+            ):
+                self.storage.touch_checked(settled.section_refs)
+                continue
+            self._settled.pop(key, None)
+            run.worked = True
+            settled = self._process_course(key, sections, missing, run)
             if key in new_section_courses:
                 since = absences.get(key)
                 if since is not None:
                     self._settle_absence(*key, since)
                 run.notifications += self._process_new_sections(*key, sections)
+            if settled is not None:
+                self._settled[key] = settled
 
         for term_code, course_code in run.absent:
+            if (term_code, course_code) in self._settled_absent:
+                continue
+            run.worked = True
             self._note_absent_course(
                 term_code, course_code, reload_suspected=run.reload_suspected
             )
@@ -258,9 +313,9 @@ class Poller:
             live = self.storage.tracked_section_ids()
             for ref in self._missing_checks.keys() - live:
                 del self._missing_checks[ref]
-        watched = seat_courses | new_section_courses
-        for table in (self._failing, self._missing_recheck_at):
-            for key in table.keys() - watched:
+        courses = seat_courses | new_section_courses
+        for table in (self._failing, self._missing_recheck_at, self._tried_at):
+            for key in table.keys() - courses:
                 del table[key]
 
         # Slow down only when USC itself looks down. One slow or vanished
@@ -273,23 +328,67 @@ class Poller:
         elapsed_ms = int((time.monotonic() - started) * 1000)
         self.last_poll_at = datetime.now(timezone.utc)
         self.last_poll_ms = elapsed_ms
-        self.storage.record_stat(
-            polls=1,
-            api_calls=run.api_calls,
-            api_errors=run.api_errors,
-            notifications=run.notifications,
-            latency_ms=elapsed_ms,
-        )
+        self.last_poll_quiet = not (run.worked or run.api_errors)
+        with self._stats_lock:
+            for name, count in {
+                "polls": 1,
+                "api_calls": run.api_calls,
+                "api_errors": run.api_errors,
+                "notifications": run.notifications,
+                "latency_ms": elapsed_ms,
+            }.items():
+                self._stats[name] = self._stats.get(name, 0) + count
+        if (
+            not self.last_poll_quiet
+            or time.monotonic() - self._saved_at >= FULL_CHECK_SECONDS
+        ):
+            self.save_progress()
 
-    def _courses_due(
-        self, seat_courses: set[CourseKey], new_section_courses: set[CourseKey]
-    ) -> list[CourseKey]:
+    def save_progress(self) -> None:
+        """Write counters and check times held in memory. Safe to call from
+        any thread, before reading them back from the database."""
+        with self._stats_lock:
+            stats, self._stats = self._stats, {}
+        if stats:
+            self._saved_at = time.monotonic()
+            self.storage.save_poll_progress(stats)
+
+    def _load_watched(self) -> _Watched:
+        # Read the version first: a change that lands while we are loading, or
+        # any time later, makes the next poll load again.
+        version = self.storage.data_version()
+        if self._watched is None or version != self._watched_version:
+            new_section_courses = set(self.storage.course_watch_courses())
+            self._watched = _Watched(
+                seat_courses=set(self.storage.tracked_courses()),
+                new_section_courses=new_section_courses,
+                listened=self.storage.listened_courses(),
+                absences=(
+                    self.storage.course_absences() if new_section_courses else {}
+                ),
+                missing=self.storage.missing_sections(),
+            )
+            self._watched_version = version
+            self._settled.clear()
+            self._settled_absent.clear()
+        return self._watched
+
+    def _courses_due(self, watched: _Watched) -> list[CourseKey]:
         """Courses to check now, starting where an interrupted poll stopped."""
         now = time.monotonic()
+
+        def due(key: CourseKey) -> bool:
+            if key not in watched.listened:
+                last = self._tried_at.get(key)
+                if last is not None and now - last < PAUSED_RECHECK_SECONDS:
+                    return False
+            return (
+                key in watched.new_section_courses
+                or now >= self._missing_recheck_at.get(key, 0.0)
+            )
+
         courses = sorted(
-            key for key in seat_courses | new_section_courses
-            if key in new_section_courses
-            or now >= self._missing_recheck_at.get(key, 0.0)
+            filter(due, watched.seat_courses | watched.new_section_courses)
         )
         if self._resume_from is not None:
             start = next(
@@ -348,11 +447,16 @@ class Poller:
         sections: list[SectionInfo],
         missing: dict[int, MissingSection],
         run: _Pass,
-    ) -> None:
-        """Compare every watched section of one course with a fresh listing."""
+    ) -> _Settled | None:
+        """Compare every watched section of one course with a fresh listing.
+
+        Returns how long the result stands if USC keeps sending this listing
+        and the database doesn't change, or None if it needs another look.
+        """
+        full_check_at = time.monotonic() + FULL_CHECK_SECONDS
         tracked_sections = self.storage.sections_for_course(*key)
         if not tracked_sections:
-            return
+            return _Settled(sections, [], full_check_at)
         by_id = {section.section_id: section for section in sections}
         # One watcher query and one state write per course, not several per
         # section: on a small VM the per-call database cost dominates.
@@ -381,6 +485,54 @@ class Poller:
             run.notifications += self._process_missing(
                 key, unlisted, missing, watchers_by_ref, course_gone=False
             )
+            return None
+        # What was stored can differ from this listing: a re-check saw newer
+        # numbers, or failed and left a change to confirm. Then look again.
+        stored = {state["section_ref"]: state for state in states}
+        for tracked in tracked_sections:
+            state, section = stored[tracked.id], by_id[tracked.section_id]
+            if any(
+                state[name] != getattr(section, name)
+                for name in (
+                    "registered_seats", "total_seats", "is_cancelled",
+                    "is_open", "has_d_clearance",
+                )
+            ):
+                return None
+        until = full_check_at
+        for tracked in tracked_sections:
+            wait = self._seconds_until_due(
+                by_id[tracked.section_id], watchers_by_ref.get(tracked.id, [])
+            )
+            until = min(until, time.monotonic() + wait)
+        return _Settled(sections, [t.id for t in tracked_sections], until)
+
+    @staticmethod
+    def _seconds_until_due(
+        section: SectionInfo, watchers: list[Watcher]
+    ) -> float:
+        """When time alone (a reminder, a retry) next calls for an alert.
+
+        Everything else that could, such as a sent alert, a new watch or a
+        changed setting, is a database change and starts a fresh check.
+        """
+        wait = float(FULL_CHECK_SECONDS)
+        for watcher in watchers:
+            if watcher.paused or watcher.user_disabled:
+                continue
+            if watcher.cancel_alert_pending or watcher.d_clearance_alert_pending:
+                return 0.0
+            if (
+                section.is_open
+                and watcher.last_notified_open
+                and watcher.reminder_interval_seconds > 0
+            ):
+                wait = min(
+                    wait,
+                    watcher.reminder_interval_seconds
+                    - _age_seconds(watcher.last_notified_open),
+                )
+        return max(0.0, wait)
 
     # ------------------------------------------------- no longer listed
 
@@ -990,6 +1142,7 @@ class Poller:
         try:
             if self.storage.course_baselined(term_code, course_code):
                 self.storage.clear_course_absence(term_code, course_code)
+                self._settled_absent.add((term_code, course_code))
                 return
             if reload_suspected:
                 return

@@ -30,6 +30,7 @@ Python, Flask and SQLite. Pages are rendered on the server with one stylesheet a
 
 - **One request per class.** People watching the same class share a check, and requests to USC are spaced out.
 - **One slow class never holds up the rest.** A request that stalls is retried after the others. Checks slow down only when USC itself stops answering.
+- **Quiet checks are nearly free.** If a class and the database haven't changed since the last check, there is nothing to parse, query or save.
 - **One process.** The website and the background loop run together, so there is no queue or separate worker to manage.
 - **The planner says what it can't verify** and leaves a placeholder instead of guessing.
 

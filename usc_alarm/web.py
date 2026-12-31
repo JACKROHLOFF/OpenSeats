@@ -3042,6 +3042,7 @@ def create_app(
     @app.route("/admin")
     @admin_required
     def admin():
+        app.poller.save_progress()
         stats_24h = app.storage.stats_since(24)
         stats_7d = app.storage.stats_since(24 * 7)
         series = app.storage.hourly_series(24)

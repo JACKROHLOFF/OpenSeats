@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -307,6 +308,8 @@ class USCClient:
         self._blocked_until = 0.0
         self._blocks_in_a_row = 0
         self._terms_cache: dict[str, tuple[float, list[TermInfo]]] = {}
+        # (term, course) → (fingerprint of the reply, what it parsed to).
+        self._parsed: dict[tuple[int, str], tuple[bytes, list[SectionInfo]]] = {}
         # (term, course) → (fetched_at, sections or the not-found error)
         self._sections_cache: dict[
             tuple[int, str], tuple[float, list[SectionInfo] | USCCourseNotFound]
@@ -360,6 +363,7 @@ class USCClient:
         definitive_absence: USCCourseNotFound | None = None,
         attempts: int = MAX_RETRIES,
         timeout: float | tuple[float, float] | None = None,
+        decode: Callable[[Any], Any] | None = None,
     ) -> Any:
         """Fetch JSON, optionally recognizing endpoint-specific absence.
 
@@ -405,7 +409,7 @@ class USCClient:
                     if definitive_absence is not None:
                         raise definitive_absence
                     return None
-                return response.json()
+                return decode(response) if decode else response.json()
             except (USCCourseNotFound, USCRateLimited, USCClientError):
                 # A definitive absence, a request to slow down, or a client
                 # error: repeating the same request cannot help.
@@ -457,19 +461,21 @@ class USCClient:
         """
         return self._cached_terms("/api/Terms/All")
 
-    def get_course(
-        self, term_code: int, course_code: str, **request: Any
-    ) -> dict[str, Any]:
-        normalized = normalize_course_code(course_code)
-        not_found = USCCourseNotFound(
-            f"Course {normalized} not found for term {term_code}"
-        )
-        course = self._get(
+    def _get_course(
+        self, term_code: int, normalized: str, **request: Any
+    ) -> Any:
+        return self._get(
             "/api/Courses/Course",
             params={"termCode": term_code, "courseCode": normalized},
-            definitive_absence=not_found,
+            definitive_absence=USCCourseNotFound(
+                f"Course {normalized} not found for term {term_code}"
+            ),
             **request,
         )
+
+    def get_course(self, term_code: int, course_code: str) -> dict[str, Any]:
+        normalized = normalize_course_code(course_code)
+        course = self._get_course(term_code, normalized)
         if not isinstance(course, dict):
             raise USCAPIError(
                 f"Unexpected course response for {normalized} in term {term_code}"
@@ -518,8 +524,38 @@ class USCClient:
     def _fetch_sections(
         self, term_code: int, course_code: str, **request: Any
     ) -> list[SectionInfo]:
-        course = self.get_course(term_code, course_code, **request)
+        """Fetch and parse, or reuse the last parse when USC's reply is the
+        same byte for byte, as it nearly always is from one check to the next.
+        The same section objects come back then, so callers can compare cheaply.
+        """
         normalized = normalize_course_code(course_code)
+        key = (int(term_code), normalized)
+
+        def decode(response: Any) -> list[SectionInfo]:
+            body = hashlib.blake2b(response.content, digest_size=16).digest()
+            last = self._parsed.get(key)
+            if last is not None and last[0] == body:
+                return last[1]
+            course = response.json()
+            if not isinstance(course, dict):
+                raise USCAPIError(
+                    f"Unexpected course response for {normalized} "
+                    f"in term {term_code}"
+                )
+            sections = self._parse_sections(course, normalized)
+            with self._lock:
+                self._parsed.pop(key, None)
+                self._parsed[key] = (body, sections)
+                while len(self._parsed) > SECTIONS_CACHE_ENTRIES:
+                    self._parsed.pop(next(iter(self._parsed)))
+            return sections
+
+        return self._get_course(term_code, normalized, decode=decode, **request)
+
+    @staticmethod
+    def _parse_sections(
+        course: dict[str, Any], normalized: str
+    ) -> list[SectionInfo]:
         course_name = str(course.get("fullCourseName") or normalized)
         sections: list[SectionInfo] = []
 
