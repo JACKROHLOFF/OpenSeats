@@ -22,7 +22,7 @@ from test_usc_politeness import (  # noqa: E402
 from usc_alarm import memory, poller as poller_module  # noqa: E402
 from usc_alarm.notify import AlertDelivery, Notifier, NotifyResult  # noqa: E402
 from usc_alarm.poller import (  # noqa: E402
-    MIN_PAUSE_SECONDS, MISSING_CHECKS_TO_CONFIRM, MISSING_CONFIRM_SECONDS,
+    CONSECUTIVE_FAILURES_TO_STOP, FAILED_POLLS_BEFORE_BACKOFF, MIN_PAUSE_SECONDS, MISSING_CHECKS_TO_CONFIRM, MISSING_CONFIRM_SECONDS,
     MISSING_RECHECK_SECONDS, Poller,
 )
 from usc_alarm.rmp import RmpClient, RmpLookupError  # noqa: E402
@@ -160,7 +160,11 @@ class TestStalls(Base):
         for code in good:
             self.session.courses[code] = Response(502)
         self.poll()
-        self.assertLess(self.average_wait(), 17)  # one bad poll: no penalty
+        self.assertEqual(len(self.session.requests), CONSECUTIVE_FAILURES_TO_STOP)
+        self.poll(FAILED_POLLS_BEFORE_BACKOFF - 1)
+        self.assertLess(self.average_wait(), 17)  # a few bad polls: no penalty
+        self.poll()
+        self.assertGreater(self.average_wait(), 18)
         self.poll(9)
         self.assertGreater(self.average_wait(), 38)
         self.assertEqual(

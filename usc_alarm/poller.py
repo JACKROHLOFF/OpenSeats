@@ -54,15 +54,20 @@ ABSENT_POLLS_TO_CONFIRM = 3
 # course posted in that gap still alerts instead of becoming the start list.
 ABSENT_CONFIRM_SECONDS = 10 * 60
 # USC is down or refusing us if this many requests in a row fail; stop the
-# poll there instead of sending every remaining request into the outage.
-CONSECUTIVE_FAILURES_TO_STOP = 3
+# poll there instead of sending every remaining request into the outage. USC's
+# whole site hangs for about 8 s at a time, several times an hour (both 2026
+# audits), and trying a little longer usually sees the end of it.
+CONSECUTIVE_FAILURES_TO_STOP = 5
 # Leave a course that failed alone for this long before its second try.
 RETRY_PAUSE_SECONDS = 1.0
 # Checks are timed from start to start, but never closer together than this.
 MIN_PAUSE_SECONDS = 5
-# Extra wait per failed poll in a row, after the first, up to 25 s.
+# Extra wait per failed poll in a row, up to 25 s. The first few cost nothing:
+# back-to-back hangs are common, and slowing down for those only delays the
+# check that would have worked. A rate limit has its own, stricter pause.
+FAILED_POLLS_BEFORE_BACKOFF = 4
 BACKOFF_STEP_SECONDS = 5
-MAX_BACKOFF_STEPS = 6
+MAX_BACKOFF_STEPS = FAILED_POLLS_BEFORE_BACKOFF + 5
 # One missed check fixes itself 15 s later and isn't worth a log line. A course
 # that fails this many in a row is logged, and then once per this long.
 FAILURES_TO_LOG = 3
@@ -1415,8 +1420,9 @@ class Poller:
         except ValueError:
             interval = 30
         jitter = random.uniform(-2.0, 2.0)
-        # A single bad poll changes nothing; an outage slows us step by step.
-        backoff = max(0, self._error_backoff - 1) * BACKOFF_STEP_SECONDS
+        backoff = BACKOFF_STEP_SECONDS * max(
+            0, self._error_backoff - FAILED_POLLS_BEFORE_BACKOFF
+        )
         cooldown = getattr(self.usc_client, "cooldown_remaining", None)
         wait = cooldown() if cooldown is not None else 0.0
         return max(

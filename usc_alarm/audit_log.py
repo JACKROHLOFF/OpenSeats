@@ -42,7 +42,7 @@ from urllib.parse import urlsplit
 AUDIT_DAYS = 7
 # Change this in a release that should be measured: the first start afterwards
 # begins a new week. Restarts within the week carry on with the same run.
-AUDIT_RUN = "1.15.0"
+AUDIT_RUN = "1.15.1"
 WINDOW_SECONDS = 10 * 60
 SAMPLE_SECONDS = 5 * 60
 MAX_FILE_BYTES = 40 * 1024 * 1024
@@ -892,7 +892,7 @@ def install(app: Any) -> Audit | None:
     from flask import has_request_context, request, session
 
     from usc_alarm.notify import AlertDelivery
-    from usc_alarm.poller import Poller
+    from usc_alarm.poller import FAILED_POLLS_BEFORE_BACKOFF, Poller
     from usc_alarm.storage import Storage
     from usc_alarm.usc_api import USCClient
 
@@ -1103,7 +1103,7 @@ def install(app: Any) -> Audit | None:
                     facts.append("stopped_early")
                 if getattr(self, "_failing", None):
                     facts.append("course_unanswered")
-                if getattr(self, "_error_backoff", 0) > 1:
+                if getattr(self, "_error_backoff", 0) > FAILED_POLLS_BEFORE_BACKOFF:
                     facts.append("slowed_down")
                 if getattr(self, "_missing_recheck_at", None):
                     facts.append("course_missing")
