@@ -133,6 +133,14 @@ def _is_ignorable_member(normalized: str) -> bool:
     )
 
 
+def refused_in_release(name: str) -> bool:
+    """True for private, generated or junk files no release may contain."""
+    return (
+        _is_ignorable_member(name)
+        or _forbidden_release_member_reason(name) is not None
+    )
+
+
 def _forbidden_release_member_reason(normalized: str) -> str | None:
     """Describe private or generated content forbidden inside release paths.
 

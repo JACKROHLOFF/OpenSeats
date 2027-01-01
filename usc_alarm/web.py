@@ -55,7 +55,8 @@ from usc_alarm.storage import (
 from usc_alarm import catalogue as catalogue_mod
 from usc_alarm import catalogue_imports
 from usc_alarm import (
-    audit_log, degree_compare, diagnostics, server_host, stars_parser, updater,
+    audit_log, degree_compare, diagnostics, server_host, source_snapshot,
+    stars_parser, updater,
 )
 from usc_alarm.catalogue import CatalogueClient, CatalogueError
 from usc_alarm.rmp import RmpClient, RmpLookupError
@@ -227,7 +228,10 @@ def _warm_up(app: Flask) -> None:
     The first dashboard or sign-in page after a restart took up to 0.3 s, all
     of it compiling templates (Nov 2026 audit).
     """
-    for name in ("login.html", "dashboard.html", "lookup.html", "settings.html"):
+    source_snapshot.at_start()
+    for name in (
+        "login.html", "dashboard.html", "lookup.html", "settings.html", "root.html",
+    ):
         try:
             app.jinja_env.get_template(name)
         except Exception:  # a broken page reports itself when it is opened

@@ -61,6 +61,16 @@ For phone alerts, add an ntfy topic on the Account page. Anyone who knows the to
 
 On a public server, use HTTPS and set `FORCE_HTTPS=1` so sign-in cookies are never sent unencrypted. `deploy/` holds an optional helper that runs as root so the site can install system updates. Leave it out if you don't need it.
 
+### Changing a running server
+
+The Root page says whether the server runs exactly what was committed. **Download audit + code** there gives a zip of the measurements and the source it is running. Before changing anything, check that your copy is the same:
+
+```
+python3 scripts/check-server-code.py coursepilot-audit-....zip
+```
+
+If files differ, add `--take` to copy the server's versions into your checkout, then review with `git diff`. Commit and push before running `scripts/build-release.sh`, which records the commit in the package and warns you if you didn't.
+
 ## Contributing
 
 ```sh

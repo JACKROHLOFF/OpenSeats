@@ -977,11 +977,14 @@
         {% else %}
         Finished. Download the file to send for review.
         {% endif %}
-        <span class="muted">Anonymous counts and timings only &middot; {{ audit.file_kb }} KB so far</span>
+        <span class="muted">Anonymous counts and timings &middot; {{ audit.file_kb }} KB so far</span>
       </p>
+      {% if audit.code %}
+      <p class="{{ 'muted' if audit.code_ok else 'badge cancelled' }}" style="margin: 0.35rem 0 0;">{{ audit.code }}</p>
+      {% endif %}
     </div>
     <div class="btn-row">
-      <a class="btn small" href="{{ url_for('audit_download') }}">Download audit file</a>
+      <a class="btn small" href="{{ url_for('audit_download') }}">Download audit + code</a>
       {% if audit.running %}
       <form class="inline" method="post" action="{{ url_for('audit_stop') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -131,6 +131,7 @@ class TestReleaseBuilder(unittest.TestCase):
             "scripts/helper.sh",
             "scripts/import_course_catalogue.py",
             "tests/test_smoke.py",
+            "usc_alarm/RELEASE.json",
             "usc_alarm/__init__.py",
             "usc_alarm/web.py",
             "usc_alarm/data/catalogue.json",

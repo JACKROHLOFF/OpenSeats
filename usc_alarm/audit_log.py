@@ -16,12 +16,12 @@ strings), counts, timings, sizes, status codes, hosts contacted, and error
 usernames, emails, IPs, course codes, or free text are written. Course keys are held in memory only, to
 time how stale each course's data gets; they are never written. Ten-minute
 windows are appended to ``data/audit/audit.jsonl``; the root admin downloads
-everything as one gzipped JSON file.
+everything as one zip: audit.json, and the code this server runs.
 """
 
 from __future__ import annotations
 
-import gzip
+import io
 import json
 import linecache
 import logging
@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 import traceback
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -83,6 +84,8 @@ SAFE_SETTINGS = (
 KNOWN_HTTP_PATHS = {
     "classes.usc.edu": ("/api/Courses/Course", "/api/Terms/Active", "/api/Terms/All"),
 }
+
+from usc_alarm import source_snapshot
 
 logger = logging.getLogger(__name__)
 _now = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -702,7 +705,8 @@ class Audit:
 
 
 def export(storage: Any) -> bytes:
-    """Everything recorded so far plus a fresh database snapshot, gzipped."""
+    """A zip of ``audit.json`` (everything recorded so far plus a fresh database
+    snapshot), ``code/`` and ``code-check.json`` (see source_snapshot)."""
     path = Path(storage.db_path).parent / "audit" / "audit.jsonl"
     lines: list[Any] = []
     if path.exists():
@@ -720,7 +724,18 @@ def export(storage: Any) -> bytes:
         "now": {**static_facts(storage), "database": database_facts(storage)},
         "records": lines,
     }
-    return gzip.compress(json.dumps(doc, separators=(",", ":")).encode())
+    bundle = io.BytesIO()
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as out:
+        out.writestr("audit.json", json.dumps(doc, separators=(",", ":")))
+        try:
+            check, files = source_snapshot.snapshot()
+        except Exception:  # the measurements are still worth having
+            logger.exception("Could not copy the running code")
+        else:
+            out.writestr("code-check.json", json.dumps(check, indent=1))
+            for name, data in files.items():
+                out.writestr(f"code/{name}", data)
+    return bundle.getvalue()
 
 
 def _read_kv(path: str) -> dict[str, str]:
@@ -1204,8 +1219,8 @@ def register_routes(app: Any, root_admin_required: Any) -> None:
         stamp = _now().strftime("%Y%m%d-%H%M")
         return Response(
             payload,
-            mimetype="application/gzip",
-            headers={"Content-Disposition": f'attachment; filename="coursepilot-audit-{stamp}.json.gz"'},
+            mimetype="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="coursepilot-audit-{stamp}.zip"'},
         )
 
     @app.route("/root/audit/stop", methods=["POST"])
@@ -1260,6 +1275,11 @@ def status(app: Any) -> dict[str, Any]:
         "until": until,
         "file_kb": round(data_file.stat().st_size / 1024) if data_file.exists() else 0,
     }
+    try:
+        check, _ = source_snapshot.snapshot()
+        info["code"], info["code_ok"] = source_snapshot.describe(check)
+    except Exception:
+        logger.exception("Could not check the running code")
     if until:
         left = datetime.fromisoformat(until) - _now()
         info["days_left"] = max(0.0, round(left.total_seconds() / 86400, 1))

@@ -99,12 +99,70 @@ for pattern in "${exclude_patterns[@]}"; do
 done
 
 tmp_archive="$(mktemp "${TMPDIR:-/tmp}/usc-alarm-release.XXXXXX")"
-trap 'rm -f -- "$tmp_archive"' EXIT
+tmp_record="$(mktemp -d "${TMPDIR:-/tmp}/usc-alarm-record.XXXXXX")"
+trap 'rm -rf -- "$tmp_archive" "$tmp_record"' EXIT
 
-COPYFILE_DISABLE=1 tar -czf "$tmp_archive" \
-    "${tar_excludes[@]}" \
+COPYFILE_DISABLE=1 tar -cf "$tmp_record/release.tar" \
+    "${tar_excludes[@]}" --exclude="usc_alarm/RELEASE.json" \
     -C "$PROJECT_ROOT" \
     "${entries[@]}"
+
+# Record which commit this is and a fingerprint of every file, so the server
+# can say whether it still runs exactly this. See usc_alarm/source_snapshot.py.
+mkdir -p "$tmp_record/usc_alarm"
+PYTHONPATH="$PROJECT_ROOT" PYTHONDONTWRITEBYTECODE=1 \
+    python3 - "$PROJECT_ROOT" "$tmp_record" <<'PY'
+import hashlib
+import json
+import subprocess
+import sys
+import tarfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from usc_alarm import __version__
+
+root, record = Path(sys.argv[1]).resolve(), Path(sys.argv[2])
+
+
+def git(*args: str) -> str | None:
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+top = git("rev-parse", "--show-toplevel")
+mine = top is not None and Path(top).resolve() == root
+commit = git("rev-parse", "HEAD") if mine else None
+clean = commit is not None and git("status", "--porcelain") == ""
+pushed = commit is not None and bool(git("branch", "-r", "--contains", commit))
+with tarfile.open(record / "release.tar") as package:
+    files = {
+        member.name: hashlib.sha256(package.extractfile(member).read()).hexdigest()
+        for member in package.getmembers() if member.isfile()
+    }
+(record / "usc_alarm/RELEASE.json").write_text(json.dumps({
+    "version": __version__,
+    "commit": commit,
+    "branch": git("rev-parse", "--abbrev-ref", "HEAD") if commit else None,
+    "clean": clean,
+    "pushed": pushed,
+    "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    "files": files,
+}, indent=1))
+if mine and not clean:
+    print("WARNING: building from uncommitted changes. Commit first.", file=sys.stderr)
+elif mine and not pushed:
+    print("WARNING: this commit is not on GitHub yet. Push it.", file=sys.stderr)
+PY
+
+COPYFILE_DISABLE=1 tar -rf "$tmp_record/release.tar" \
+    -C "$tmp_record" "usc_alarm/RELEASE.json"
+gzip -c "$tmp_record/release.tar" > "$tmp_archive"
 
 # Fail closed if tar exclusion semantics ever differ across platforms. This
 # also rejects links and special files, which the in-app updater will reject.
@@ -279,7 +337,6 @@ except ValueError as exc:
 PY
 
 mv -f -- "$tmp_archive" "$OUTPUT_PATH"
-trap - EXIT
 
 file_count="$(tar -tzf "$OUTPUT_PATH" | wc -l | tr -d ' ')"
 archive_size="$(du -h "$OUTPUT_PATH" | awk '{print $1}')"

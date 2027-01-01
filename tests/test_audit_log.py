@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import gzip
+import io
 import json
 import logging
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -27,6 +28,11 @@ from usc_alarm.web import create_app  # noqa: E402
 TERM = 20271
 PRIVATE = ("auditroot", "audit-student", "student@example.com", "root@example.com",
            "ECON-203", "secret-topic-123", "password")
+
+
+def audit_json(data: bytes) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        return bundle.read("audit.json")
 
 
 class _NoSend:
@@ -76,7 +82,7 @@ class AuditTest(unittest.TestCase):
         response = self.client.get("/root/audit/download")
         self.assertEqual(response.status_code, 200)
         self.assertIn("coursepilot-audit-", response.headers["Content-Disposition"])
-        doc = json.loads(gzip.decompress(response.data))
+        doc = json.loads(audit_json(response.data))
         response.close()
         return doc
 
@@ -116,7 +122,7 @@ class AuditTest(unittest.TestCase):
         self.storage.add_watch(student.id, TERM, "ECON-203", "26028")
         self.client.get(f"/lookup?term_code={TERM}&course_code=ECON-203").close()
         Poller(self.storage, self.usc, delivery_factory=_NoSend).poll_once()
-        text = gzip.decompress(self.client.get("/root/audit/download").data).decode()
+        text = audit_json(self.client.get("/root/audit/download").data).decode()
         for value in PRIVATE:
             self.assertNotIn(value, text)
 
@@ -208,7 +214,7 @@ class AuditTest(unittest.TestCase):
             raise ValueError("student@example.com ECON-203")
         except ValueError:
             logger.exception("Fetch failed for %s", "ECON-203")
-        text = gzip.decompress(self.client.get("/root/audit/download").data).decode()
+        text = audit_json(self.client.get("/root/audit/download").data).decode()
         self.assertIn("Fetch failed for %s", text)
         self.assertIn("ValueError", text)
         self.assertNotIn("student@example.com", text)
@@ -367,7 +373,7 @@ class AuditTest(unittest.TestCase):
     def test_root_portal_card(self):
         html = self.client.get("/root").get_data(as_text=True)
         self.assertIn("Performance audit", html)
-        self.assertIn("Download audit file", html)
+        self.assertIn("Download audit + code", html)
 
     def test_expired_audit_does_not_install(self):
         audit_log.uninstall()

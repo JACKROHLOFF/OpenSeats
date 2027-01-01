@@ -12,3 +12,4 @@ __pycache__/
 *.pdf
 *.log
 *.tar.gz
+/usc_alarm/RELEASE.json
