@@ -1,27 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Account workspaces — OpenSeats{% endblock %}
 {% block content %}
-<div class="bento">
-  <div class="tile cardinal s8" style="display: flex; flex-direction: column; justify-content: space-between; gap: 0.75rem;">
-    <div>
-      <p class="tile-kicker">Root Admin</p>
-      <h1 class="hero-title" style="font-size: 1.3rem;">Account workspaces</h1>
-      <p class="hero-sub muted" style="margin: 0.35rem 0 0;">
-        Open another user's site in a marked workspace. Your own watches and
-        settings stay untouched until you exit.
-      </p>
-    </div>
-    <a class="btn ghost small" href="{{ url_for('root_portal') }}" style="align-self: flex-start;">Back to Root</a>
-  </div>
-  <div class="tile soft stat s4">
-    <div class="value">{{ users | length }}</div>
-    <div class="label">Other accounts</div>
-  </div>
+<header class="page-head">
+  <h1>Account workspaces</h1>
+  <p>Open another person's site in a marked workspace. Your own watches and settings stay untouched until you exit.</p>
+  <div class="page-actions"><a href="{{ url_for('root_portal') }}">Back to Root</a></div>
+</header>
 
-  <div class="tile s12">
+<div class="sheet">
+  <div class="sheet-part">
     {% if users %}
     <div class="table-wrap">
-      <table>
+      <table class="stack">
         <thead>
           <tr>
             <th>User</th>
@@ -47,15 +37,15 @@
               {% elif u.approval_status == 'rejected' %}<span class="badge full">rejected</span>
               {% endif %}
             </td>
-            <td>
+            <td{% if not u.alert_email %} class="is-empty"{% endif %}>
               {% if u.alert_email %}
               {{ u.alert_email }}
               {% else %}
               <span class="muted">&mdash;</span>
               {% endif %}
             </td>
-            <td>{{ u.tier }}</td>
-            <td class="mono">{{ u.watch_count }}</td>
+            <td data-label="Access">{{ u.tier }}</td>
+            <td class="mono" data-label="Watches">{{ u.watch_count }}</td>
             <td class="actions">
               <form method="post" action="{{ url_for('root_accounts_open') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

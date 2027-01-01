@@ -38,7 +38,7 @@ from usc_alarm.usc_api import (
     matches_section_query,
     normalize_course_code,
 )
-from usc_alarm.web import create_app
+from usc_alarm.web import _plain_error, create_app
 
 
 def make_section(
@@ -1935,7 +1935,7 @@ class TestSettings(WebTestCase):
         response = self.client.get("/settings")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"suggest-ntfy-topic", response.data)
-        self.assertIn(b"Suggest secure topic", response.data)
+        self.assertIn(b"Suggest a secure one", response.data)
 
     def test_invalid_email_rejected(self):
         self.storage.set_smtp_config(
@@ -2079,11 +2079,26 @@ class TestAdmin(WebTestCase):
         self.assertEqual(self.client.get("/admin").status_code, 403)
         self.assertEqual(self.client.get("/admin/logs").status_code, 403)
 
+    def test_activity_list_shortens_raw_network_errors(self) -> None:
+        raw = (
+            "USC API error for BUAD-306 (term 20271): Failed after 1 attempt: "
+            "HTTPSConnectionPool(host='classes.usc.edu', port=443): "
+        )
+        self.assertEqual(
+            _plain_error(raw + "Read timed out. (read timeout=8)"),
+            "USC API error for BUAD-306 (term 20271): USC took too long to answer",
+        )
+        self.assertEqual(
+            _plain_error(raw + "Max retries exceeded"),
+            "USC API error for BUAD-306 (term 20271): couldn't reach USC",
+        )
+        self.assertEqual(_plain_error("Signed in."), "Signed in.")
+
     def test_admin_page_renders(self):
         response = self.client.get("/admin")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"bob", response.data)
-        self.assertIn(b"Poll activity", response.data)
+        self.assertIn(b"Checks in the last 24 hours", response.data)
         self.assertIn(b'data-panel="admin-accounts"', response.data)
         self.assertIn(b'data-panel="admin-recent"', response.data)
         self.assertIn(b'data-panel="admin-smtp"', response.data)
@@ -3412,7 +3427,7 @@ class TestAccountWorkspace(WebTestCase):
 
     def test_root_page_is_grouped_and_collapsed(self):
         html = self.client.get("/root").get_data(as_text=True)
-        cards = re.findall(r'<section class="tile root-card" id="([a-z-]+)"', html)
+        cards = re.findall(r'<section class="set" id="([a-z-]+)"', html)
         self.assertEqual(cards, ["alerts", "accounts", "features", "app-update"])
         # Everything rarely needed sits folded inside Advanced.
         everyday, advanced = html.split('id="advanced">')

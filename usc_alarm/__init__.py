@@ -1,3 +1,3 @@
 """OpenSeats — USC course and section alarms (formerly CoursePilot)."""
 
-__version__ = "1.15.2"
+__version__ = "1.16.0"

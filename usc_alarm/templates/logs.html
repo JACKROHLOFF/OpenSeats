@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Logs — OpenSeats{% endblock %}
 {% block content %}
-<div class="bento">
-  <div class="tile cardinal s4" style="padding-top: 0.95rem; padding-bottom: 0.95rem;">
-    <p class="tile-kicker" style="margin-bottom: 0.1rem;">Admin</p>
-    <h1 class="hero-title" style="font-size: 1.3rem;">Logs</h1>
-    <p class="hero-sub muted">{{ total }} event{{ 's' if total != 1 }} in the past 7 days</p>
-  </div>
-  <div class="tile s8">
+<header class="page-head">
+  <h1>Logs</h1>
+  <p>{{ total }} event{{ 's' if total != 1 }} in the past 7 days</p>
+  <div class="page-actions"><a href="{{ url_for('admin') }}">Back to accounts</a></div>
+</header>
+
+<div class="sheet">
+  <div class="sheet-part">
     <form method="get" class="filter-bar">
       <div class="form-row">
         <label for="level">Level</label>
@@ -42,10 +43,10 @@
     </form>
   </div>
 
-  <div class="tile s12">
+  <div class="sheet-part">
     {% if events %}
     <div class="table-wrap">
-      <table>
+      <table class="stack log">
         <thead>
           <tr>
             <th>Time (UTC)</th>
@@ -67,8 +68,8 @@
               </span>
             </td>
             <td>{{ e.category }}</td>
-            <td>{{ e.username or '—' }}</td>
-            <td>{{ e.message }}</td>
+            <td{% if not e.username %} class="hide-sm"{% endif %}>{{ e.username or '—' }}</td>
+            <td class="log-text">{{ e.message }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -80,7 +81,7 @@
   </div>
 
   {% if pages > 1 %}
-  <div class="tile plain s12">
+  <div class="sheet-part">
     <div class="pagination">
       {% if page > 1 %}
       <a class="btn ghost small" href="{{ url_for('admin_logs', page=page-1, level=level or None, category=category or None, q=query or None) }}">&larr; Newer</a>

@@ -80,7 +80,7 @@
           <div class="flash {{ category }}"
                role="{% if category in ('error', 'warning') %}alert{% else %}status{% endif %}"
                {% if category not in ('error', 'warning') %}aria-live="polite"{% endif %}>
-            {{ message }}
+            {{ message | plain_error }}
           </div>
         {% endfor %}
       {% endif %}

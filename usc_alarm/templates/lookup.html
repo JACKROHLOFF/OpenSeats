@@ -21,19 +21,19 @@
   {% endif %}
 {% endmacro %}
 
-<div class="bento">
-  <div class="tile cardinal s4">
-    <h1 class="hero-title" style="font-size: 1.35rem;">Find your section</h1>
-    <p class="hero-sub muted">
-      Search by course, then narrow with a section number or professor name.{% if not hide_ratings %}
-      Ratings from Rate My Professors appear next to each section.{% endif %}
-    </p>
-    {% if from_plan_url %}
-    <div style="margin-top: .9rem;"><a class="btn cardinal-ghost small" href="{{ from_plan_url }}">Back to term plan</a></div>
-    {% endif %}
-  </div>
-  <div class="tile s8">
-    <h2>Search the schedule of classes</h2>
+<header class="page-head">
+  <h1>Find your section</h1>
+  <p>
+    Search by course, then narrow with a section number or professor name.{% if not hide_ratings %}
+    Ratings from Rate My Professors appear next to each section.{% endif %}
+  </p>
+  {% if from_plan_url %}
+  <div class="page-actions"><a href="{{ from_plan_url }}">Back to term plan</a></div>
+  {% endif %}
+</header>
+
+<div class="sheet">
+  <div class="sheet-part">
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if from_plan_id %}<input type="hidden" name="from_plan" value="{{ from_plan_id }}">{% endif %}
@@ -78,7 +78,7 @@
   </div>
 
   {% if sections or (course_code and total_before_filter) %}
-  <div class="tile s12">
+  <div class="sheet-part">
     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
       <div>
         <h2 style="margin-bottom: 0.15rem;">{{ course_name or course_code }}</h2>
@@ -104,7 +104,7 @@
           <input type="hidden" name="instructor_query" value="{{ instructor_query }}">
           {% if from_plan_id %}<input type="hidden" name="from_plan" value="{{ from_plan_id }}">{% endif %}
           {% if from_plan_scenario %}<input type="hidden" name="scenario" value="{{ from_plan_scenario }}">{% endif %}
-          <button type="submit" class="btn gold">
+          <button type="submit" class="btn">
             {% if section_query or instructor_query %}
               Watch matching sections
             {% else %}
@@ -122,12 +122,12 @@
     {% endif %}
     {% if sections %}
     <div class="table-wrap">
-      <table>
+      <table class="stack sections">
         <thead>
           <tr>
             <th>Section</th>
             <th class="hide-sm">Type</th>
-            <th class="hide-sm">Schedule</th>
+            <th>Schedule</th>
             <th>Instructor</th>
             <th>Seats</th>
             <th>Status</th>
@@ -144,7 +144,7 @@
               {% if section.has_d_clearance %}<div class="muted">D-clearance</div>{% endif %}
             </td>
             <td class="hide-sm">{{ section.section_type or '—' }}</td>
-            <td class="hide-sm">{{ section.schedule_text }}</td>
+            <td>{{ section.schedule_text }}</td>
             <td>
               {% set research_rows = instructor_research.get(section.section_id, []) %}
               {% if research_rows %}
@@ -166,7 +166,7 @@
               {% else %}
                 <span class="muted">TBA</span>
               {% endif %}
-              {% if insight and insight.reasons %}
+              {% if ranking_active and insight and insight.reasons %}
               <div class="section-preference-reasons">
                 {% for reason in insight.reasons[:3] %}
                 <span class="section-reason {{ 'good' if 'prefer' in reason | lower or 'fit' in reason | lower else 'caution' if 'avoid' in reason | lower or 'early' in reason | lower or 'evening' in reason | lower or 'friday' in reason | lower else '' }}">{{ reason }}</span>
@@ -174,8 +174,8 @@
               </div>
               {% endif %}
             </td>
-            <td class="mono">{{ section.registered_seats }}/{{ section.total_seats }}</td>
-            <td>
+            <td class="mono" data-cell="seats">{{ section.registered_seats }}/{{ section.total_seats }}</td>
+            <td data-cell="status">
               {% if section.is_cancelled %}
                 <span class="badge cancelled">Cancelled</span>
               {% elif section.is_open %}
@@ -215,7 +215,7 @@
     {% endif %}
   </div>
   {% elif course_missing and course_code and term_code %}
-  <div class="tile s12">
+  <div class="sheet-part">
     <div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
       <div>
         <h2 style="margin-bottom: 0.15rem;">{{ course_code }}</h2>

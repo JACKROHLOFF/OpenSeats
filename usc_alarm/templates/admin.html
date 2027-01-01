@@ -1,57 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Admin — OpenSeats{% endblock %}
 {% block content %}
-<div class="bento">
-  <div class="tile cardinal s3" style="display: flex; flex-direction: column; justify-content: space-between; gap: 1rem;">
-    <div>
-      <h1 class="hero-title" style="font-size: 1.3rem;">Accounts</h1>
-    </div>
-    <div class="btn-row">
-      {% if current_user.is_root_admin %}<a class="btn cardinal-ghost small" href="{{ url_for('root_portal') }}">Back to Root</a>{% endif %}
-      <a class="btn gold small" href="{{ url_for('admin_logs') }}">Logs</a>
-    </div>
+<header class="page-head">
+  <h1>Accounts</h1>
+  <div class="page-actions">
+    {% if current_user.is_root_admin %}<a href="{{ url_for('root_portal') }}">Back to Root</a>{% endif %}
+    <a href="{{ url_for('admin_logs') }}">Logs</a>
   </div>
-  <div class="tile stat s3">
-    <div class="value">{{ users | length }}</div>
-    <div class="label">Accounts</div>
-  </div>
-  <div class="tile gold stat s3">
-    <div class="value">{{ watch_counts.active }}{% if watch_counts.paused %}<span style="font-size: 0.9rem; font-weight: 600;"> +{{ watch_counts.paused }} paused</span>{% endif %}</div>
-    <div class="label">Active watches</div>
-  </div>
-  <div class="tile stat s3">
-    <div class="value">{{ tracked_sections }}</div>
-    <div class="label">Sections tracked</div>
-  </div>
-  <div class="tile stat s4">
-    <div class="value">{{ stats_24h.polls }}</div>
-    <div class="label">Polls (24h)</div>
-  </div>
-  <div class="tile soft stat s4">
-    <div class="value">{{ stats_24h.notifications }}</div>
-    <div class="label">Alerts sent (24h)</div>
-  </div>
-  <div class="tile stat s4">
-    <div class="value">{{ stats_24h.api_errors }}</div>
-    <div class="label">API errors (24h)</div>
-  </div>
+</header>
 
-  <div class="tile panel is-open s12" data-panel="admin-accounts">
+<dl class="facts">
+  <div><dt>Accounts</dt><dd>{{ users | length }}</dd></div>
+  <div><dt>Active watches</dt><dd>{{ watch_counts.active }}{% if watch_counts.paused %} <small>+{{ watch_counts.paused }} paused</small>{% endif %}</dd></div>
+  <div><dt>Sections tracked</dt><dd>{{ tracked_sections }}</dd></div>
+  <div><dt>Checks (24h)</dt><dd>{{ stats_24h.polls }}</dd></div>
+  <div><dt>Alerts sent (24h)</dt><dd>{{ stats_24h.notifications }}</dd></div>
+  <div><dt>API errors (24h)</dt><dd>{{ stats_24h.api_errors }}</dd></div>
+</dl>
+
+<div class="sheet panel-stack">
+  <div class="tile panel is-open" data-panel="admin-accounts">
     <button type="button" class="panel-toggle" aria-expanded="true">
       <span class="panel-toggle-main">
         <div class="channel-head">
-          <div class="channel-icon gold">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
-              <circle cx="9" cy="7" r="4"/>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-            </svg>
-          </div>
           <div class="panel-toggle-copy">
-            <h2>Accounts</h2>
-            <p class="panel-sub">{{ users | length }} account{{ 's' if users | length != 1 }} · permissions, limits, and access</p>
+            <h2>Everyone</h2>
+            <p class="panel-sub">Permissions, limits, and access</p>
           </div>
         </div>
       </span>
@@ -59,7 +33,7 @@
     </button>
     <div class="panel-body">
     <div class="table-wrap">
-      <table>
+      <table class="stack">
         <thead>
           <tr>
             <th>User</th>
@@ -84,7 +58,7 @@
               {% elif u.approval_status == 'rejected' %}<span class="badge full">rejected</span>
               {% endif %}
             </td>
-            <td>
+            <td{% if not u.alert_email %} class="is-empty"{% endif %}>
               {% if u.alert_email %}
               {{ u.alert_email }}
               {% if u.email_verified %}
@@ -130,18 +104,14 @@
                     action="{{ url_for('admin_user_permissions', user_id=u.id) }}"
                     class="access-form">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                {% if not u.is_admin and not u.is_root_admin %}
                 <div class="access-form-row">
-                  {% if u.is_root_admin %}
-                  <span class="badge root">Root Admin</span>
-                  {% elif u.is_admin %}
-                  <span class="badge admin">admin</span>
-                  {% else %}
                   <select name="permission_level" aria-label="Permission level for {{ u.username }}">
                     <option value="basic" {% if u.permission_level == 'basic' %}selected{% endif %}>Basic</option>
                     <option value="expanded" {% if u.permission_level == 'expanded' %}selected{% endif %}>Expanded</option>
                   </select>
-                  {% endif %}
                 </div>
+                {% endif %}
                 <div class="access-form-row">
                   {% if u.is_root_admin and not current_user.is_root_admin %}
                   {% if u.has_unlimited_sections %}
@@ -172,9 +142,9 @@
               </form>
               {% endif %}
             </td>
-            <td class="mono">{{ u.watch_count }}</td>
+            <td class="mono" data-label="Watches">{{ u.watch_count }}</td>
             <td class="muted hide-sm">{{ reltime(u.last_login_at) }}</td>
-            <td class="muted hide-md">{{ u.created_at[:10] }}</td>
+            <td class="muted hide-md" style="white-space: nowrap;">{{ u.created_at[:10] }}</td>
             <td class="actions account-actions">
               {% if u.id == current_user.id %}
               <span class="muted">you</span>
@@ -226,28 +196,18 @@
     </div>
   </div>
 
-  <div class="panel-stack">
 
   <div class="tile panel" data-panel="admin-poll-activity">
     <button type="button" class="panel-toggle" aria-expanded="false">
       <span class="panel-toggle-main">
         <div class="channel-head">
-          <div class="channel-icon cardinal">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 3v18h18"/>
-              <path d="m7 16 4-4 4 4 5-6"/>
-            </svg>
-          </div>
           <div class="panel-toggle-copy">
-            <h2>Poll activity — last 24 hours</h2>
-            <p class="panel-sub">{{ stats_24h.polls }} polls · {{ stats_24h.notifications }} alerts · {{ stats_24h.api_errors }} errors</p>
+            <h2>Checks in the last 24 hours</h2>
+            <p class="panel-sub">Hour-by-hour chart, and totals for the week</p>
           </div>
         </div>
       </span>
-      <span class="panel-toggle-meta">
-        <span class="badge cancelled">Chart</span>
-      </span>
+      <span class="panel-toggle-meta"></span>
     </button>
     <div class="panel-body">
       <div class="chart">
@@ -273,12 +233,6 @@
     <button type="button" class="panel-toggle" aria-expanded="false">
       <span class="panel-toggle-main">
         <div class="channel-head">
-          <div class="channel-icon success">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-            </svg>
-          </div>
           <div class="panel-toggle-copy">
             <h2>Watcher controls</h2>
             <p class="panel-sub">Pause, check now, how often, sign-ups</p>
@@ -389,15 +343,6 @@
     <button type="button" class="panel-toggle" aria-expanded="false">
       <span class="panel-toggle-main">
         <div class="channel-head">
-          <div class="channel-icon gold">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
-              <circle cx="9" cy="7" r="4"/>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-            </svg>
-          </div>
           <div class="panel-toggle-copy">
             <h2>Account approvals</h2>
             <p class="panel-sub">Queue, invites, and approval settings</p>
@@ -432,7 +377,7 @@
       <form method="post" action="{{ url_for('admin_approval_setting') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="action" value="{{ 'disable' if approval_required else 'enable' }}">
-        <button type="submit" class="btn {% if approval_required %}ghost{% else %}gold{% endif %} small">
+        <button type="submit" class="btn ghost small">
           {{ 'Turn off approval' if approval_required else 'Turn on approval' }}
         </button>
       </form>
@@ -451,7 +396,7 @@
             it's required.
           </div>
         </div>
-        <button type="submit" class="btn gold small">Send invite</button>
+        <button type="submit" class="btn">Send invite</button>
       </form>
       {% if open_invites %}
       <ul class="invite-list">
@@ -557,13 +502,6 @@
     <button type="button" class="panel-toggle" aria-expanded="false">
       <span class="panel-toggle-main">
         <div class="channel-head">
-          <div class="channel-icon warn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="16" rx="2"/>
-              <path d="m22 7-10 6L2 7"/>
-            </svg>
-          </div>
           <div class="panel-toggle-copy">
             <h2>Outgoing email (SMTP)</h2>
             <p class="panel-sub">Sender settings for alerts and verification codes</p>
@@ -642,17 +580,6 @@
     <button type="button" class="panel-toggle" aria-expanded="true">
       <span class="panel-toggle-main">
         <div class="channel-head">
-          <div class="channel-icon neutral">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M8 6h13"/>
-              <path d="M8 12h13"/>
-              <path d="M8 18h13"/>
-              <path d="M3 6h.01"/>
-              <path d="M3 12h.01"/>
-              <path d="M3 18h.01"/>
-            </svg>
-          </div>
           <div class="panel-toggle-copy">
             <h2>Recent activity</h2>
             <p class="panel-sub">Latest events from the past week</p>
@@ -664,7 +591,7 @@
     <div class="panel-body">
     {% if recent_events %}
     <div class="table-wrap">
-      <table>
+      <table class="stack log">
         <tbody>
           {% for e in recent_events %}
           <tr>
@@ -672,9 +599,9 @@
             <td>
               <span class="badge {% if e.level == 'error' %}full{% elif e.level == 'warning' %}checking{% else %}cancelled{% endif %}">{{ e.category }}</span>
             </td>
-            <td>
+            <td class="log-text">
               {% if e.username %}<strong>{{ e.username }}</strong> &middot; {% endif %}
-              {{ e.message }}
+              {{ e.message | plain_error }}
             </td>
           </tr>
           {% endfor %}
@@ -689,7 +616,7 @@
   </div>
 
   </div>
-</div>
+
 {% endblock %}
 
 {% block scripts %}

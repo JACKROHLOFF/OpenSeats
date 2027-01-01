@@ -138,6 +138,16 @@ def _relative_time(iso: str | None) -> str:
     return f"{int(seconds // 86400)}d ago"
 
 
+def _plain_error(message: str) -> str:
+    """Shorten a raw network error for the activity list. Logs keep it whole."""
+    match = re.search(r"(?:Failed after \d+ attempts?: )?HTTPS?ConnectionPool\(", message)
+    if not match:
+        return message
+    timed_out = "timed out" in message[match.start():].lower()
+    reason = "USC took too long to answer" if timed_out else "couldn't reach USC"
+    return message[:match.start()] + reason
+
+
 def _group_watches_by_course(watches) -> list[dict]:
     """Group a user's watches by (term_code, course_code) for the dashboard."""
     groups: list[dict] = []
@@ -679,6 +689,8 @@ def create_app(
         response.headers["Content-Encoding"] = "gzip"
         response.vary.add("Accept-Encoding")
         return response
+
+    app.jinja_env.filters["plain_error"] = _plain_error
 
     @app.context_processor
     def inject_globals():
